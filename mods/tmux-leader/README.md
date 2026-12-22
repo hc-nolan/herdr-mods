@@ -11,3 +11,17 @@ such as Ctrl+Space to open it in `keys.json`.
 | `x` | Close pane (asks first) |
 | `!` | Move pane to a new tab |
 | `j` | Pull a pane from another tab into this one |
+
+## Install
+
+From the repo root:
+
+```sh
+just install tmux-leader
+```
+
+Then add the binding under `"global"` in `~/.config/herdr-app/keys.json`:
+
+```json
+"ctrl-space": "mod.open:tmux-leader"
+```

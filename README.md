@@ -1,6 +1,7 @@
 # herdr-mods
 
-Mods, a layout and a theme for the Herdr desktop app.
+A collection of mods for the Herdr desktop app, plus a layout and a theme.
+Take only the ones you want: each mod works on its own.
 
 | Mod | What it does | Needs |
 | --- | --- | --- |
@@ -17,17 +18,25 @@ Requires `herdr-app` and [`just`](https://github.com/casey/just).
 ```sh
 git clone https://github.com/hc-nolan/herdr-mods.git
 cd herdr-mods
-just install
+just install                          # list what's available
+just install tmux-leader tree-side    # just these
 ```
 
-This symlinks `mods/`, `layouts/` and `themes/` into `~/.config/herdr-app`
-(or `$HERDR_APP_HOME`). Existing files that are not symlinks are skipped, and
-`keys.json` and `settings.json` are left alone.
+Then follow the mod's README (linked above) to turn it on.
 
-## Layout
+This symlinks what you name into `~/.config/herdr-app` (or `$HERDR_APP_HOME`),
+so keep the clone around; `git pull` updates it. Existing files that are not
+symlinks are skipped, and `keys.json` and `settings.json` are left alone. To
+remove something, delete its symlink.
 
-`layouts/dev-panels.json` uses `tree-side`, `herdr-tabs` and side panels for
-files, changes, pull requests and builds.
+## The whole setup
+
+`layouts/dev-panels.json` puts `tree-side` and `herdr-tabs` together with side
+panels for files, changes, pull requests and builds. `just install dev-panels`
+installs it and the four mods it places; switch to it with `layout.switch`
+(Ctrl+Shift+L). The theme is `just install afterglow`, then pick it in Settings.
+
+`just install all` installs everything.
 
 ## Development
 

@@ -243,7 +243,9 @@ export default class Tabs extends View {
     }
     // Panels beyond the built-in ones: [{ id, label, icon, width }] from the layout's props.
     const extra = props()?.panels ?? [];
-    const enabled = [...new Set([...(shared("workspace.panels") ?? ["files", "changes"]), ...extra.map(panel => panel.id), "pulls", "builds"])];
+    // PRs and Builds are offered only where the layout places them.
+    const placed = ["pulls", "builds"].filter(id => findNode(findNode(root, "panel-body"), id));
+    const enabled = [...new Set([...(shared("workspace.panels") ?? ["files", "changes"]), ...extra.map(panel => panel.id), ...placed])];
     const windows = w?.platform === "windows";
     const rowWidth = (this.rowWidth ?? Infinity) / settings().zoom;
     const captions = w?.buttons ? 3 * (windows ? 28 : 22) + 2 * 8 + 16 : 0;

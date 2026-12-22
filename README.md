@@ -5,11 +5,11 @@ Take only the ones you want: each mod works on its own.
 
 | Mod | What it does | Needs |
 | --- | --- | --- |
-| [tree-side](mods/tree-side) | Sidebar with spaces nested by folder | `git` |
-| [herdr-tabs](mods/herdr-tabs) | Tab bar with side panel buttons | |
-| [tmux-leader](mods/tmux-leader) | tmux-style prefix key menu | a key binding |
-| [onedev-pulls](mods/onedev-pulls) | Pull requests from OneDev and GitHub | `tod` config, `gh` |
-| [onedev-builds](mods/onedev-builds) | OneDev build status | `tod` config |
+| [tree-side](tree-side) | Sidebar with spaces nested by folder | `git` |
+| [herdr-tabs](herdr-tabs) | Tab bar with side panel buttons | |
+| [tmux-leader](tmux-leader) | tmux-style prefix key menu | a key binding |
+| [onedev-pulls](onedev-pulls) | Pull requests from OneDev and GitHub | `tod` config, `gh` |
+| [onedev-builds](onedev-builds) | OneDev build status | `tod` config |
 
 ## Install
 

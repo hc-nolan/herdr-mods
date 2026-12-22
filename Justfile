@@ -9,15 +9,15 @@ install *names:
     declare -A items=()
     while IFS= read -r file; do
         case "$file" in
-            mods/*/mod.json) src="${file%/mod.json}"; name="${src#mods/}" ;;
+            */mod.json) src="${file%/mod.json}"; name="${src##*/}" ;;
             *) src="$file"; name="$(basename "$file" .json)" ;;
         esac
         items["$name"]="$src"
-    done < <(git ls-files 'mods/*/mod.json' 'layouts/*.json' 'themes/*.json')
+    done < <(git ls-files '*/mods/*/mod.json' 'layouts/*.json' 'themes/*.json')
     queue=({{names}})
     if (( ${#queue[@]} == 0 )); then
         echo "usage: just install <name>... | all"
-        for name in "${!items[@]}"; do printf '  %-14s %s\n' "$name" "${items[$name]%%/*}"; done | sort -b -k2,2 -k1,1
+        for name in "${!items[@]}"; do kind="${items[$name]#"$name"/}"; printf '  %-14s %s\n' "$name" "${kind%%/*}"; done | sort -b -k2,2 -k1,1
         exit 0
     fi
     [[ "${queue[*]}" == all ]] && queue=("${!items[@]}")
@@ -33,7 +33,7 @@ install *names:
     done
     for name in $(printf '%s\n' "${queue[@]}" | sort -u); do
         src="${items[$name]}"
-        dest="{{home}}/$src"
+        dest="{{home}}/${src#"$name"/}"  # <name>/mods/<name> installs as mods/<name>
         if [[ -e "$dest" && ! -L "$dest" ]]; then
             echo "skip $src: $dest exists and is not a symlink"
             continue

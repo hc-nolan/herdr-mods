@@ -1,0 +1,13 @@
+herdr-mods
+Copyright 2026 hc-nolan
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This repository includes work derived from the mods and layouts shipped with
+Herdr (herdr-app), also licensed under the Apache License, Version 2.0:
+
+- mods/tree-side is derived from the sheet-side mod
+- mods/herdr-tabs is derived from the sheet-tabs mod
+- layouts/dev-panels.json is derived from the main layout
+
+Some icons appear to come from Lucide (https://lucide.dev), ISC License.

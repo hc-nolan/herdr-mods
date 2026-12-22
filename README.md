@@ -42,6 +42,13 @@ installs it and the four mods it places; switch to it with `layout.switch`
 
 `just check` runs the tests and `herdr-app check` on each mod.
 
+## Credits
+
+The `afterglow` theme uses the colors of
+[Afterglow](https://github.com/YabataDesign/afterglow-itermcolors) by
+YabataDesign, by way of
+[iTerm2-Color-Schemes](https://github.com/mbadolato/iTerm2-Color-Schemes).
+
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

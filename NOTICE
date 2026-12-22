@@ -11,3 +11,11 @@ Herdr (herdr-app), also licensed under the Apache License, Version 2.0:
 - layouts/dev-panels.json is derived from the main layout
 
 Some icons appear to come from Lucide (https://lucide.dev), ISC License.
+
+themes/afterglow.json uses the colors of the Afterglow scheme by YabataDesign
+(https://github.com/YabataDesign/afterglow-itermcolors), based on their Sublime
+Text theme (https://github.com/YabataDesign/afterglow-theme), whose syntax
+colors are mostly derived from idleFingers (http://idlefingers.co.uk/). The
+values match the copy Ghostty ships, collected in iTerm2-Color-Schemes by Mark
+Badolato and contributors
+(https://github.com/mbadolato/iTerm2-Color-Schemes, MIT License).

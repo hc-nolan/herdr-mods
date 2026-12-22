@@ -41,6 +41,10 @@ status glyph.
 - Hovering a row swaps the age for a pin button.
 - Sub-agents are 26px rows with tree lines. A blocked one forces its parent
   open.
+- Hovering a space row shows a pin button. A pinned space stays listed after its
+  last terminal closes (Close included): dimmed, in its old place, and a click
+  makes it again in the same folder, with its name and color. Unpin forgets it.
+  Pins are kept in shared `space.pins`.
 - Click a space to select it, drag to reorder within a machine (2px accent
   line), right-click for Rename, New or Open worktree, Remove worktree, Color
   (six swatches) and Close. The menu takes ↑↓, ←→, Enter and Esc.
@@ -55,7 +59,7 @@ status glyph.
   `top`, `spaces`, `agents`, `foot`, in a column with id `sidebar`. Clone `main`
   and change its four `"sheet-side"` blocks to `"tree-side"`.
 - Files: `main.js`, `spaces.js`, `agents.js`, `menus.js`, `sidebar.js` and
-  `tree.js` (the folder nesting, tested by `tree.test.mjs`).
+  `pins.js` (pinned spaces, tested by `pins.test.mjs`), `tree.js` (the folder nesting, tested by `tree.test.mjs`).
 - Colors are given out least used first and kept in shared `space.colors`.
 - `herdr` commands: `space.select`, `space.new`, `space.move`, `space.rename`,
   `space.close`, `pane.focus`, `terminal.peek`, `app.palette`, `app.settings`,

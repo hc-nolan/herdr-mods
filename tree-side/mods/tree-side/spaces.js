@@ -9,6 +9,7 @@ import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { spaces, machines, panes, run, openOverlay, exec, hc, shared, setShared, watchFolder, window, checking, layoutOptions, home } from "herdr";
 import { arrange, sharedParents, folderKey } from "./tree.js";
+import { pinFor, syncPins } from "./pins.js";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 // `ps`: panes(), read once by the caller (each read copies every pane).
@@ -127,6 +128,9 @@ export class SpaceList {
     this.born = {};
     this.pressed = null;
     this.over = null;
+    this.hovered = null; // the row showing its pin button
+    this.closed = []; // pins with no space, listed all the same
+    this.opening = {}; // pin -> when its space was last asked for
     this.activeAt = -1; // the active space's place among the list's children (headers and rows), -1 when not drawn
     this.machines = [];
     this.machinesLoaded = false;
@@ -437,6 +441,12 @@ export class SpaceList {
   ordered(sp, ms) {
     const now = Date.now();
     const list = this.entries(sp, panes());
+    // Closed pins take the place they had, so they nest and sort like the rest.
+    for (const pin of [...this.closed].sort((a, b) => a.index - b.index)) {
+      list.splice(pin.index, 0, { id: pin.key, pin, i: -1, g: null, key: null, machine: pin.machine,
+        folder: pin.folder, repo: null, linked: false,
+        w: { id: pin.key, name: pin.name, machine: pin.machine, active: false } });
+    }
     for (const r of list) {
       if (!this.shown.has(r.id) && (r.key in this.git || now - (this.born[r.id] ??= now) > 1500))
         this.shown.add(r.id);
@@ -445,23 +455,24 @@ export class SpaceList {
     // Simulate the batch so later indexes include earlier moves. An attempted
     // write can lose a sync conflict: allow the echo to settle before retrying.
     const order = sp.map(w => w.id);
-    const target = out.map(r => r.w.id);
+    const target = out.filter(r => !r.pin).map(r => r.w.id);
     const key = JSON.stringify([order, target, ms]);
     if (order.every((id, i) => id === target[i])) {
       this.ordering = null;
     } else if (this.ordering?.key !== key || this.orderingDue(now, ms)) {
       const moved = new Set();
       this.ordering = { key, at: Date.now(), machines: [] };
-      for (let i = 0; i < out.length; i++) {
-        const from = order.indexOf(out[i].w.id);
+      const real = out.filter(r => !r.pin);
+      for (let i = 0; i < real.length; i++) {
+        const from = order.indexOf(real[i].w.id);
         if (from === i) continue;
-        run("space.move", { id: out[i].w.id, index: i + 1 });
-        moved.add(out[i].w.machine ?? null);
+        run("space.move", { id: real[i].w.id, index: i + 1 });
+        moved.add(real[i].w.machine ?? null);
         order.splice(i, 0, order.splice(from, 1)[0]);
       }
       this.ordering.machines = [...moved];
     }
-    return out.filter(r => this.shown.has(r.w.id));
+    return out.filter(r => r.pin || this.shown.has(r.w.id));
   }
 
   // The rows, under a header per machine once one isn't this computer.
@@ -469,7 +480,7 @@ export class SpaceList {
     const rows = this.ordered(sp, ms);
     const fromIndex = this.pressed === null ? -1 : sp.findIndex(s => s.id === this.pressed);
     const draw = r => {
-      const fill = markFill(t, colors[r.w.id]);
+      const fill = markFill(t, r.pin ? r.pin.color : colors[r.w.id]);
       return collapsed ? this.compact(r, t, fill) : this.row(r, t, fill, fromIndex, sp);
     };
     // Where the active space's row lands among the children this returns: the list scrolls by its direct
@@ -551,6 +562,70 @@ export class SpaceList {
     });
   }
 
+  // Follows pins to their spaces and notes which have none.
+  syncPins(sp, ms) {
+    const ready = (machine) => ms.some((m) => m.name === machine && m.layout === "ready");
+    const out = syncPins(shared("space.pins") ?? [], sp, ready);
+    this.closed = out.closed;
+    if (!this.persist) return;
+    if (out.changed) setShared("space.pins", out.pins);
+    if (out.adopted.length) setShared("space.colors", { ...(shared("space.colors") ?? {}),
+      ...Object.fromEntries(out.adopted.map((a) => [a.id, a.color])) });
+  }
+
+  togglePin({ w, pin }, cx) {
+    const pins = shared("space.pins") ?? [];
+    const rest = pins.filter((p) => pin ? p.key !== pin.key : p.id !== w.id);
+    if (rest.length === pins.length) rest.push(pinFor(w, place(w, panes()) ?? "",
+      shared("space.colors")?.[w.id] ?? DEFAULT_COLOR, spaces().findIndex((s) => s.id === w.id)));
+    setShared("space.pins", rest);
+    cx.notify();
+  }
+
+  // Makes a closed pin's space again. syncPins hands it the pin once it shows up.
+  open(pin) {
+    if (Date.now() - (this.opening[pin.key] ?? 0) < SETTLE) return;
+    this.opening[pin.key] = Date.now();
+    run("space.new", { machine: pin.machine ?? "", ...(pin.folder ? { folder: pin.folder } : {}),
+      ...(pin.custom ? { name: pin.name } : {}) });
+  }
+
+  pinButton(r, t) {
+    const pinned = Boolean(r.pin) || (shared("space.pins") ?? []).some((p) => p.id === r.w.id);
+    return div().id(`space-pin-${r.w.id}`).p(2).rounded(4).flex_none().text_color(t.dim).cursor_pointer()
+      .hover(s => s.bg(t.hover).text_color(t.foreground))
+      .tooltip(pinned ? "Unpin" : "Keep this space when its terminals close")
+      // The row selects on mouse up after its own mouse down: don't start that.
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => { cx.stop_propagation(); this.togglePin(r, cx); })
+      .child(svg(`mods/workspace-chrome/${pinned ? "pin-off" : "pin"}.svg`).size(13));
+  }
+
+  hover(id) {
+    return (over, cx) => {
+      if (over) this.hovered = id;
+      else if (this.hovered === id) this.hovered = null;
+      cx.notify();
+    };
+  }
+
+  // A pinned space with nothing running: click to start it again.
+  closedRow(r, t, fill) {
+    const { w, pin, depth } = r;
+    const emoji = EMOJI.exec(w.name)?.[0];
+    return h_flex().id(`space-${w.id}`).h(30).flex_none().px(8).gap(9).items_center().rounded(7)
+      .cursor_pointer().hover(s => s.bg(t.hover))
+      .tooltip(`${pin.folder || w.name} · closed, click to open`)
+      .on_hover(this.hover(w.id))
+      .on_click(() => this.open(pin))
+      .when(depth > 0, el => el.pl(8 + depth * INDENT))
+      .child(h_flex().w(lettersOn() ? 18 : 15).flex_none().items_center().justify_center().opacity(0.45)
+        .child(lettersOn() ? letterMark(w.name, fill, 18, 10.5)
+          : emoji ? div().text_size(13).child(emoji) : div().size(9).rounded(3).bg(fill)))
+      .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(emoji ? w.name.slice(emoji.length).trimStart() : w.name))
+      .when(this.hovered === w.id, el => el.child(this.pinButton(r, t)));
+  }
+
   // Only what's unusual, after the name: "herdr \u00b7 spike \u21912 \u21931". The repo or
   // branch goes when the name already says it (a worktree is named after its branch),
   // and master/main go: nearly every space is on one. When the row is full, it
@@ -580,7 +655,9 @@ export class SpaceList {
       .when(g.behind > 0, (el) => el.child(div().flex_none().child(`\u2193${g.behind}`)));
   }
 
-  row({ w, i, g, tree, depth }, t, fill, fromIndex, sp) {
+  row(r, t, fill, fromIndex, sp) {
+    if (r.pin) return this.closedRow(r, t, fill);
+    const { w, i, g, tree, depth } = r;
     const on = w.active;
     const emoji = EMOJI.exec(w.name)?.[0];
     const letters = lettersOn();
@@ -625,6 +702,7 @@ export class SpaceList {
         cx.notify();
       })
       .on_mouse_down("right", () => this.menu(w))
+      .on_hover(this.hover(w.id))
       .child(
         h_flex()
           .gap(9)
@@ -635,11 +713,12 @@ export class SpaceList {
           .when(!tree && !letters, el => el.child(h_flex().w(15).flex_none().items_center().justify_center()
             .child(emoji ? div().text_size(13).child(emoji) : div().size(9).rounded(3).bg(fill))))
           .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(on ? t.foreground : t.muted).child(emoji && !tree ? w.name.slice(emoji.length).trimStart() : w.name))
-          .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1()),
+          .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1())
+          .when(this.hovered === w.id, el => el.child(this.pinButton(r, t))),
       );
   }
 
-  compact({ w }, t, fill) {
+  compact({ w, pin }, t, fill) {
     const emoji = EMOJI.exec(w.name)?.[0];
     return railCell(h_flex()
       .id(`space-${w.id}`)
@@ -651,18 +730,20 @@ export class SpaceList {
       .items_center()
       .when(w.active, (el) => el.bg(t.selected))
       .when(!w.active, (el) => el.hover((s) => s.bg(t.hover)))
-      .on_click(() => run("space.select", { id: w.id }))
-      .on_mouse_down("right", () => this.menu(w))
-      .tooltip(w.name)
+      .on_click(() => pin ? this.open(pin) : run("space.select", { id: w.id }))
+      .when(Boolean(pin), (el) => el.opacity(0.45))
+      .on_mouse_down("right", () => { if (!pin) this.menu(w); })
+      .tooltip(pin ? `${w.name} · closed, click to open` : w.name)
       // The same mark as the open list (the color dot a size up), so a folded space is still recognised.
       .child(lettersOn() ? letterMark(w.name, fill, 18, 10.5)
         : emoji ? div().text_size(14).child(emoji)
         : div().size(12).rounded(4).bg(fill).opacity(w.active ? 1 : 0.75))
-      .child(div().absolute().right(2).text_size(10).text_color(tone(t, w.status)).child(glyph(w.status))));
+      .when(!pin, (el) => el.child(div().absolute().right(2).text_size(10).text_color(tone(t, w.status)).child(glyph(w.status)))));
   }
 
   rows(t, collapsed, sp) {
     const ms = machines();
+    this.syncPins(sp, ms);
     const colors = { ...(shared("space.colors") ?? {}) };
     let changed = false;
     // Absent spaces can be on a machine whose layout has not loaded yet.

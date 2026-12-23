@@ -10,15 +10,18 @@ import { arrange, sharedParents, folderKey } from "./tree.js";
 const RANK = ["blocked", "done", "working", "idle"];
 export const urgent = (tabs) => RANK.find((s) => tabs.some((t) => t.status === s)) ?? null;
 
-const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}~/(\[]+/u, "").trim();
+// A terminal title without its status marks, and whether it's only a path.
+export const clean = (s) => (s ?? "").replace(/^(?:\[ [!.] \] |[✋⏳]\uFE0F?(?=\s)|(?!(?:\p{Emoji}\uFE0F|[#*]\u20E3))[^\p{L}\p{N}\p{Ps}\p{Pi}\p{Emoji_Presentation}])+/u, "").trim();
+export const isPath = (title) => /^[~/]|^[A-Za-z]:\\/.test((title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
 
 // A tab's name if someone gave it one, else what its terminal says it is doing.
 // A shell's title is only the folder or user@host, which the tree already shows.
 export function tabTitle(tab, pane) {
   if (tab.named) return tab.name;
   const program = pane?.program?.name;
-  const live = clean(pane?.name || pane?.title);
-  const telling = live && live !== pane?.terminal && !/^[~/]/.test(live) && !live.includes("@")
+  const raw = pane?.name || pane?.title;
+  const live = clean(raw);
+  const telling = live && live !== pane?.terminal && !isPath(raw) && !live.includes("@")
     && live.toLowerCase() !== pane?.program?.key;
   return telling ? live : program || tab.name;
 }
@@ -56,6 +59,8 @@ function label(folder, parent, home) {
 // `pins`: folder keys kept with no tabs. `git`: folder key -> { repo, linked }.
 // `folded`: folder keys. Returns folder rows ({ type: "folder", ... }) and tab rows
 // ({ type: "tab", ... }) depth first; what's inside a folded folder is left out.
+// A folder row is `here` when the shown tab is in it (or inside it, once folded),
+// for where tab rows aren't drawn; `active` only when folding hides that tab.
 export function folderRows(tabs, { pins = [], git = {}, homes = {}, folded = new Set() } = {}) {
   const at = new Map();
   const folder = (machine, path) => {
@@ -90,6 +95,7 @@ export function folderRows(tabs, { pins = [], git = {}, homes = {}, folded = new
     hidden = closed ? f.depth : Infinity;
     out.push({ ...f, type: "folder", folded: closed, status: urgent(inside),
       active: closed && inside.some((t) => t.active),
+      here: (closed ? inside : f.tabs).some((t) => t.active),
       spaces: [...new Set(inside.map((t) => t.space))], first: inside[0] ?? null,
       label: label(f.folder, f.tree ? null : parent?.folder, homes[f.machine ?? ""]) });
     if (!closed) for (const tab of f.tabs) out.push({ ...tab, type: "tab", depth: f.depth + 1 });

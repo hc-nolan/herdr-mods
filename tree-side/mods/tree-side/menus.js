@@ -1,7 +1,7 @@
 // Modified from Herdr's sheet-side mod (Apache-2.0). See NOTICE.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { closeOverlay, machines, openOverlay, props, run, setShared, shared, spaces, window } from "herdr";
+import { closeOverlay, machines, openOverlay, props, run, setShared, shared, spaces } from "herdr";
 import { coreMachines, folderColor, newTabIn, PALETTE, markFill } from "./spaces.js";
 
 export function formatShortcut(keys, mac) {

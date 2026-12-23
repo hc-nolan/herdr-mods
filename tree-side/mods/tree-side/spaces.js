@@ -12,8 +12,8 @@ import { folderRows, tabsOf } from "./folders.js";
 
 const RAIL_CELL = 32;
 const INDENT = 14;
-// A folder just asked for isn't asked for again this soon.
-const AGAIN = 5000;
+// A double click opens one terminal, not two.
+const AGAIN = 500;
 // A folder's name and its git tail never shrink below this, so a short one ("api")
 // stays readable instead of turning into an ellipsis next to a long branch.
 const SIDE_MIN = 48;
@@ -101,6 +101,10 @@ export class SpaceList {
     this.at = {}; // pane -> its folder key at the last look
     this.watching = new Map(); // local repos' pending folder watches
     this.hovered = null; // the row showing its buttons
+    // Tabs made while this runs wait (at most a moment) for their folder's git, so
+    // a worktree appears under its repo instead of jumping there.
+    this.shown = new Set(tabsOf(spaces(), panes()).map((tab) => tab.id));
+    this.born = {};
     this.opening = {}; // folder key -> when a terminal was last asked for there
     this.activeAt = -1; // the shown tab's place among the list's children (headers and rows), -1 when not drawn
     this.machines = [];
@@ -127,8 +131,10 @@ export class SpaceList {
   checkNew(cx) {
     const sp = spaces(), ms = machines();
     for (const s of sp) if (s.machine) this.findHome(s.machine, cx);
-    const due = this.due(Date.now(), panes(), tabsOf(sp, panes()), ms);
+    const ps = panes(), tabs = tabsOf(sp, ps);
+    const due = this.due(Date.now(), ps, tabs, ms);
     if (due.size) this.refreshGit(due, cx);
+    if (tabs.some(tab => !this.shown.has(tab.id))) cx.notify();
   }
 
   findHome(machine, cx) {
@@ -344,6 +350,12 @@ export class SpaceList {
     });
   }
 
+  arrived(tab) {
+    if (!this.shown.has(tab.id) && (!tab.folder || JSON.stringify([tab.machine, tab.folder]) in this.git
+      || Date.now() - (this.born[tab.id] ??= Date.now()) > 1500)) this.shown.add(tab.id);
+    return this.shown.has(tab.id);
+  }
+
   menu(props, height) {
     openOverlay({ mod: "tree-side", kind: "popup", width: 216, height, props });
   }
@@ -468,12 +480,13 @@ export class SpaceList {
       .rounded(6)
       .justify_center()
       .items_center()
-      .when(r.active, (el) => el.bg(t.selected))
-      .when(!r.active, (el) => el.hover((s) => s.bg(t.hover)))
+      .when(r.here, (el) => el.bg(t.selected))
+      .when(!r.here, (el) => el.hover((s) => s.bg(t.hover)))
       .on_click(() => r.first ? this.select(r.first) : this.newTab(r))
       .on_mouse_down("right", () => { if (r.folder) this.menu({ menu: "folder", key: r.key, spaces: r.spaces }, 190); })
       .tooltip(r.folder || r.label)
-      .child(lettersOn() ? letterMark(r.label, fill, 18, 10.5) : div().size(12).rounded(4).bg(fill))
+      .child(r.tree ? svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim)
+        : lettersOn() ? letterMark(r.label, fill, 18, 10.5) : div().size(12).rounded(4).bg(fill))
       .child(div().absolute().right(2).text_size(10).text_color(tone(t, r.status)).child(glyph(r.status))));
   }
 
@@ -481,12 +494,13 @@ export class SpaceList {
   grouped(t, collapsed, sp, ms) {
     const colors = shared("folder.colors") ?? {};
     const pins = shared("folder.pins") ?? [];
-    const rows = folderRows(tabsOf(sp, panes()), { pins, git: this.git, homes: this.homes, folded: this.shut });
+    const rows = folderRows(tabsOf(sp, panes()).filter(tab => this.arrived(tab)), { pins, git: this.git, homes: this.homes, folded: this.shut });
     const draw = r => {
       if (r.type === "tab") return collapsed ? null : this.tabRow(r, t);
       const fill = markFill(t, folderColor(r.key, colors));
       return collapsed ? this.compact(r, t, fill) : this.folderRow(r, t, fill, pins.includes(r.key));
     };
+    const shownHere = (r) => collapsed ? r.here : r.active;
     const shown = (list) => list.filter(r => !collapsed || r.type === "folder");
     // Where the shown tab's row lands among the children this returns: the list scrolls by its direct
     // children, and machine headers, login notes and loading rows count too.
@@ -500,7 +514,7 @@ export class SpaceList {
     const loadingRow = m => h_flex().id(`machine-loading-${m ?? "local"}`).h(28).flex_none().px(collapsed ? 0 : 8).items_center().when(collapsed, el => el.justify_center()).text_size(12).text_color(t.dim).child(collapsed ? "…" : "Loading…");
     if (!remote.length) {
       if (loading(null) && !rows.length) return [loadingRow(null)];
-      this.activeAt = shown(rows).findIndex(r => r.active);
+      this.activeAt = shown(rows).findIndex(shownHere);
       return shown(rows).map(draw);
     }
     const machineNames = [null, ...remote];
@@ -559,7 +573,7 @@ export class SpaceList {
             .on_click((_e, cx) => { cx.stop_propagation(); cx.write_to_clipboard(login); this.copiedLogin = login; cx.notify(); })
             .child(this.copiedLogin === login ? "Copied" : "Copy")))] : [];
       const items = [cell(head), ...guidance, ...(folded ? [] : mine.length ? mine.map(draw) : [loading(m) ? loadingRow(m) : cell(empty)])];
-      const first = folded ? -1 : mine.findIndex(r => r.active);
+      const first = folded ? -1 : mine.findIndex(shownHere);
       if (first >= 0) this.activeAt = before + 1 + guidance.length + first;
       before += items.length;
       return items;

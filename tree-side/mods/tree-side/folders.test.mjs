@@ -49,3 +49,18 @@ test("a shell's folder title gives way to the program's name", () => {
   assert.equal(tabTitle({ name: "1" }, { title: "u@dev:~/r", program }), "zsh");
   assert.equal(tabTitle({ name: "api", named: true }, { title: "x", program }), "api");
 });
+
+test("the shown tab's folder is marked, folded or not, at any depth", () => {
+  const tabs = [tab("a", "/home/u/r/dev/a", { active: true }), tab("b", "/home/u/r/dev/b"), tab("top", "/home/u/r")];
+  const here = (folded) => folderRows(tabs, { homes, folded: new Set(folded) })
+    .filter((r) => r.here).map((r) => r.label);
+  assert.deepEqual(here([]), ["a"]);
+  assert.deepEqual(here([folderKey(null, "/home/u/r/dev")]), ["dev"]);
+  assert.deepEqual(here([folderKey(null, "/home/u/r")]), ["r"]);
+});
+
+test("status marks and paths don't name a tab", () => {
+  const program = { name: "zsh", key: "shell" };
+  assert.equal(tabTitle({ name: "1" }, { title: "[ ! ] Fix it", program }), "Fix it");
+  assert.equal(tabTitle({ name: "1" }, { title: "C:\\Users\\u", program }), "zsh");
+});

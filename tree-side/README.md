@@ -1,10 +1,15 @@
 # tree-side
 
-Sidebar that nests spaces by folder and puts git worktrees under their
-checkout. Derived from Herdr's `sheet-side`.
+Sidebar that lists your tabs under the folder each one is in. Folders nest by
+path and fold, and git worktrees sit under their checkout. Derived from Herdr's
+`sheet-side`.
 
-Hover a space and click its pin to keep it: when its last terminal closes, it
-stays in the list, dimmed, and clicking it opens a new one in the same folder.
+Click a folder to fold it, a tab to show it. A tab moves when you `cd`. Hover a
+folder for a new tab there, or to pin it so it stays with no tabs; hover a tab
+to close it. Right-click a folder to color it.
+
+Herdr's spaces still exist underneath, and the top tab bar still shows only the
+current one's tabs.
 
 Needs `git` on each machine for branch and
 worktree information.

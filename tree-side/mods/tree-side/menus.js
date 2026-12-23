@@ -1,8 +1,8 @@
 // Modified from Herdr's sheet-side mod (Apache-2.0). See NOTICE.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { closeOverlay, exec, keys, machines, openOverlay, panes, props, run, setShared, shared, spaces, window } from "herdr";
-import { coreMachines, DEFAULT_COLOR, PALETTE, markFill, place } from "./spaces.js";
+import { closeOverlay, machines, openOverlay, props, run, setShared, shared, spaces, window } from "herdr";
+import { coreMachines, folderColor, newTabIn, PALETTE, markFill } from "./spaces.js";
 
 export function formatShortcut(keys, mac) {
   const labels = mac
@@ -62,29 +62,12 @@ export class SidebarMenu {
     this.colors = false;
     this.focus = cx.focus_handle();
     this.focus.focus();
-    if (options.menu !== "space") {
+    if (options.menu === "machines") {
       this.scroll = ScrollHandle.new();
       cx.spawn(async cx => {
         try { this.coreMachines = await coreMachines(); cx.notify(); } catch {}
       });
-      return;
     }
-    const space = spaces().find(s => s.id === options.space);
-    const cwd = space && place(space, panes());
-    if (!cwd) return;
-    cx.spawn(async cx => {
-      try {
-        const on = space.machine;
-        const [top, common] = await Promise.all([
-          exec("git", ["rev-parse", "--path-format=absolute", "--show-toplevel"], { cwd, on }),
-          exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd, on }),
-        ]);
-        if (top.code === 0 && common.code === 0) {
-          this.git = common.stdout.replace(/\n$/, "") === `${top.stdout.replace(/\n$/, "")}/.git` ? "main" : "linked";
-          cx.notify();
-        }
-      } catch {}
-    });
   }
 
   machines() {
@@ -109,37 +92,30 @@ export class SidebarMenu {
     ];
   }
 
-  spaceItems() {
-    const { space: id } = this.options;
-    const command = (label, icon, name) => ({ label, icon, hint: formatShortcut(keys().find(b => b.section === "global"
-      && (b.action === name || b.action === `${name}:${id}`))?.keys, window()?.platform === "macos"), action: () => {
-      closeOverlay(props().overlay);
-      run(name, { id });
-    } });
-    const worktree = (label, action) => ({ label, icon: "git-branch", action: () => {
-      closeOverlay(props().overlay);
-      openOverlay({ mod: "worktree", kind: "dialog",
-        ...(action === "open" ? { width: 560, height: 480 } : { width: 440, height: 260 }),
-        props: { space: id, action } });
-    } });
+  folderItems() {
+    const { key, spaces: near } = this.options;
+    const [machine, folder] = JSON.parse(key);
     return [
-      command("Rename", "square-pen", "space.rename"),
-      ...(this.git ? [worktree("New worktree", "new"), worktree("Open worktree", "open")] : []),
-      ...(this.git === "linked" ? [worktree("Remove worktree", "remove")] : []),
+      { label: "New tab here", icon: "plus", action: () => { closeOverlay(props().overlay); newTabIn(machine, folder, near); } },
       { label: "Color", icon: "circle-check", action: () => { this.colors = !this.colors; this.colorAt = -1; } },
-      { ...command("Close", "x", "space.close"), separated: true },
     ];
   }
 
+  tabItems() {
+    const id = this.options.tab;
+    const command = (label, icon, name) => ({ label, icon, action: () => { closeOverlay(props().overlay); run(name, { id }); } });
+    return [command("Rename", "square-pen", "tab.rename"), { ...command("Close", "x", "tab.close"), separated: true }];
+  }
+
   chooseColor(token) {
-    const id = this.options.space;
-    if (spaces().some(s => s.id === id)) setShared("space.colors", { ...(shared("space.colors") ?? {}), [id]: token });
+    setShared("folder.colors", { ...(shared("folder.colors") ?? {}), [this.options.key]: token });
     closeOverlay(props().overlay);
   }
 
   render(t) {
-    const menu = this.options.menu === "space" ? this.spaceItems() : this.machines();
-    const selected = shared("space.colors")?.[this.options.space] ?? DEFAULT_COLOR;
+    const kind = this.options.menu;
+    const menu = kind === "folder" ? this.folderItems() : kind === "tab" ? this.tabItems() : this.machines();
+    const selected = kind === "folder" ? folderColor(this.options.key) : null;
     return v_flex().id("tree-side-menu").track_focus(this.focus).w_full().min_h(0).p(5).bg(t.popover).text_size(12.8)
       .when(Boolean(this.scroll) && menu.length > 9, el => el.h(300).overflow_y_scrollbar().mode("hover").track_scroll(this.scroll))
       .on_key_down((e, cx) => {

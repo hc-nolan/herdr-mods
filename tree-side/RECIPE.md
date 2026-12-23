@@ -1,8 +1,7 @@
 # Tree side
 
-A sidebar that shows your spaces as a tree that follows your folders, with
-worktrees under their repo, and your agents listed below so the ones that need
-you come first.
+A sidebar that lists your tabs in a folding tree of the folders they are in,
+with your agents listed below so the ones that need you come first.
 
 ![Tree side](preview.png)
 
@@ -13,13 +12,13 @@ A 268px column (44px to 480px), top to bottom:
 - **Top, 46px:** a 28px search pill, 7px radius, with the Herdr mark, "Search or
   run" and a shortcut hint; a 26px button to fold or hide the sidebar. On macOS
   the pill sits below the traffic lights.
-- **Spaces:** a heading (11.5px, medium, dim) with "+". Rows 30px (worktrees
-  28px), 7px radius, 16px indent per level, `selected` background on the current
-  one. Each has a 9px color dot, a leading emoji, or with `space_marks: letter`
-  an 18px letter square. Worktrees have a branch icon. After the name, in 11.5px
-  dim, "repo · branch ↑n ↓n", only where it says something new: `main` and
-  `master` are left out, as is a repo or branch that matches the name.
-- A 1px divider. Spaces and agents share the height, each at least 90px.
+- **Folders:** a heading (11.5px, medium, dim) with "+". Rows 28px, 7px radius,
+  14px indent per level, `selected` background on the shown tab. A folder row has
+  a fold chevron, a 9px color dot (an 18px letter square with `space_marks:
+  letter`, a branch icon for worktrees), its name, and in 11.5px dim "repo ·
+  branch ↑n ↓n" where it says something new. A tab row has its program's icon,
+  its name (or what its terminal says it is doing) and, on the right, its status.
+- A 1px divider. Folders and agents share the height, each at least 90px.
 - **Agents:** "Agents N", a sort button, then 30px rows: 15px program icon,
   title, machine name, helper count, age (<1m, 5m, 2h, 3d) and status.
 - **Foot, 32px:** the current machine with a chevron, and a settings gear.
@@ -41,13 +40,16 @@ status glyph.
 - Hovering a row swaps the age for a pin button.
 - Sub-agents are 26px rows with tree lines. A blocked one forces its parent
   open.
-- Hovering a space row shows a pin button. A pinned space stays listed after its
-  last terminal closes (Close included): dimmed, in its old place, and a click
-  makes it again in the same folder, with its name and color. Unpin forgets it.
-  Pins are kept in shared `space.pins`.
-- Click a space to select it, drag to reorder within a machine (2px accent
-  line), right-click for Rename, New or Open worktree, Remove worktree, Color
-  (six swatches) and Close. The menu takes ↑↓, ←→, Enter and Esc.
+- Each tab is listed under the current folder of its first terminal. Tabs with
+  none (mod panes) go under "Other".
+- Click a folder to fold it; a folded one shows a dot when something inside is
+  blocked, done or working. Click a tab to show it.
+- Hovering a folder shows pin and new-tab buttons; a pinned folder stays with no
+  tabs, and a click opens one. Hovering a tab shows a close button.
+- Right-click a folder for New tab and Color (six swatches), a tab for Rename and
+  Close. Menus take ↑↓, ←→, Enter and Esc.
+- Fold state is kept per screen; pins and colors in shared `folder.pins` and
+  `folder.colors`.
 - Click an agent to focus its pane.
 - The machine button lists machines to switch to, "Add machine" and "Manage
   machines". The gear opens settings, with an accent dot when an update is
@@ -58,13 +60,13 @@ status glyph.
 - Four layout blocks running `mods/tree-side/`, told apart by `props.part`:
   `top`, `spaces`, `agents`, `foot`, in a column with id `sidebar`. Clone `main`
   and change its four `"sheet-side"` blocks to `"tree-side"`.
-- Files: `main.js`, `spaces.js`, `agents.js`, `menus.js`, `sidebar.js` and
-  `pins.js` (pinned spaces, tested by `pins.test.mjs`), `tree.js` (the folder nesting, tested by `tree.test.mjs`).
-- Colors are given out least used first and kept in shared `space.colors`.
-- `herdr` commands: `space.select`, `space.new`, `space.move`, `space.rename`,
-  `space.close`, `pane.focus`, `terminal.peek`, `app.palette`, `app.settings`,
-  `mod.open`.
-- Shipped mods used: `worktree`, `machine-add`, `agents` (the sort menu), and
+- Files: `main.js`, `spaces.js`, `agents.js`, `menus.js`, `sidebar.js`,
+  `folders.js` (the rows, tested by `folders.test.mjs`) and `tree.js` (the folder
+  nesting, tested by `tree.test.mjs`).
+- `herdr` commands: `space.select`, `space.new`, `tab.select`, `tab.new`,
+  `tab.rename`, `tab.close`, `pane.focus`, `terminal.peek`, `app.palette`,
+  `app.settings`, `mod.open`.
+- Shipped mods used: `machine-add`, `agents` (the sort menu), and
   art from `workspace-chrome` and `frame`.
 - Programs: `git` (`rev-parse`, `symbolic-ref`, `rev-list`) on each space's
   machine, six at a time, every 60s while the window is active and after
@@ -74,16 +76,14 @@ status glyph.
 
 ## Watch out
 
-- **It changes your spaces.** It reorders them to match the tree, and when two
-  or more sit directly in one folder for 5s (15s on a remote machine) it creates
-  a space for that folder. Close it and it stays closed while the folder is
-  still shared.
-- `/`, the home folder and anything above it never parent other spaces.
+- Herdr's spaces are only hidden: a new tab goes in the shown space on that
+  machine, and the top tab bar lists the shown space's tabs, not a folder's.
 - Reconnecting a rebuilt machine removes it and adds it again.
 
 ## Done when
 
-- A space whose folder is inside another's shows indented under it.
+- A tab shows under its folder and moves when you `cd`.
+- Two sibling folders get a shared parent row; folding it hides both.
 - A worktree shows under its main checkout with the branch icon.
 - A blocked agent is listed under "Needs you" and clicking it focuses its pane.
 - Dragging the sidebar narrow turns it into the rail.

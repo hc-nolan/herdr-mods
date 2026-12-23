@@ -5,7 +5,7 @@ Take only the ones you want: each mod works on its own.
 
 | Mod | What it does | Needs |
 | --- | --- | --- |
-| [tree-side](tree-side) | Sidebar with spaces nested by folder | `git` |
+| [tree-side](tree-side) | Sidebar with tabs in a folding folder tree | `git` |
 | [herdr-tabs](herdr-tabs) | Tab bar with side panel buttons | |
 | [tmux-leader](tmux-leader) | tmux-style prefix key menu | a key binding |
 | [onedev-pulls](onedev-pulls) | Pull requests from OneDev and GitHub | `tod` config, `gh` |

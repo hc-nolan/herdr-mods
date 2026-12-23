@@ -76,8 +76,8 @@ always counted, so the same list works on each of them.
 The filled part is what you have used. The white tick is how much of the
 window's time has passed.
 
-- **On pace:** the fill is blue and ends before the tick.
-- **Ahead of pace:** use past the tick turns yellow, and "lasts" is how long the
+- **On pace:** the fill is green and ends before the tick.
+- **Ahead of pace:** use past the tick turns red, and "lasts" is how long the
   rest will go at the average rate since the window began.
 - **Used up:** the whole tile is red, only when you are blocked.
 - **Untouched:** 0%, empty, with the tick still showing time passed. A Claude

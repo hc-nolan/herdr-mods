@@ -111,14 +111,14 @@ export default class AgentUsage extends View {
         .child(div().absolute().size_full().bg(color).opacity(0.25))
         .child(div().absolute().left(0).bottom(0).w_full().h(2).bg(color));
       const label = out ? t.foreground : t.muted;
-      const value = { ahead: t.working, none: t.muted }[x.state] ?? t.foreground;
+      const value = x.state === "none" ? t.muted : t.foreground;
       return div().relative().h_full().flex_grow(1).flex_shrink_0().overflow_hidden().border_l(1).border_color(t.border)
         .when(out, (el) => el.bg(t.blocked))
-        .when(!out && x.used > 0, (el) => el.child(used(0, ahead ? x.pace : x.used, t.accent)))
-        .when(ahead, (el) => el.child(used(x.pace, x.used, t.working)))
+        .when(!out && x.used > 0, (el) => el.child(used(0, ahead ? x.pace : x.used, t.ansi2)))
+        .when(ahead, (el) => el.child(used(x.pace, x.used, t.blocked)))
         .child(cell().w_full().relative().justify_between().text_color(label)
           .child(h_flex().gap(CELL).child(x.label).child(strong(x.value, value)))
-          .when(x.lasts !== null, (el) => el.child(strong(x.lasts, t.working)))
+          .when(x.lasts !== null, (el) => el.child(strong(x.lasts, t.foreground)))
           .when(!narrow && x.resets !== null, (el) => el.child(x.resets)))
         .when(x.pace !== null, (el) => el.child(div().absolute().left(percent(x.pace)).bottom(0).w(2).h(6).ml(-1).bg(t.foreground)));
     };
@@ -130,7 +130,7 @@ export default class AgentUsage extends View {
         .children([0, 1, 2, 3, 4, 5].flatMap((row) => [0, 2].map((x) =>
           div().absolute().left(x).bottom(row * 3).size(1).bg(t.border))))
         .when(usd > 0, (el) => el.child(div().absolute().left(0).bottom(0).w(4)
-          .h(Math.max(2, Math.round(16 * usd / most))).bg(i === 6 ? t.foreground : t.accent)))));
+          .h(Math.max(2, Math.round(16 * usd / most))).bg(i === 6 ? t.foreground : t.ansi2)))));
     };
     const spent = (spend) => {
       const [today, week] = amounts(spend);

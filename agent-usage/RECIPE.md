@@ -12,12 +12,13 @@ OpenCode 5h, week and month) that grow to fill the line, then "today $…",
 "7d $…" and seven bars over a dotted grid, today's in the foreground color. At
 the right, a mark per machine. A limit tile has its label and bold percentage
 at the left and "resets …" at the right; its background is filled to the share
-used, in a 25% accent tint with a solid 2 pt bottom edge, and a white tick on
+used, in a 25% green (`ansi2`) tint with a solid 2 pt bottom edge, and a white tick on
 the bottom edge marks the time passed.
 
 **How it behaves:** reloads every minute while the window is visible. Ahead of
-pace, the fill past the tick, the percentage and a bold "lasts …" take the
-working color. At 100% the whole tile is the blocked color and says "used up".
+pace, the fill past the tick takes the blocked color and a bold "lasts …" shows;
+the text stays in the foreground color, as red on the tints is hard to read.
+At 100% the whole tile is the blocked color and says "used up".
 Without data a tile says "no data" with no fill or tick, and spend says "$-.--".
 A machine that is unreachable or has recorded nothing is a chip in the blocked
 color with a hollow square; the others have a green square. When the line does

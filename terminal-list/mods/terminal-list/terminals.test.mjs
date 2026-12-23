@@ -34,6 +34,13 @@ test("entries are named by their space and what runs in them", () => {
   assert.deepEqual([busy.what, busy.status], ["make", "working"]);
 });
 
+test("a pane name, then a tab name someone gave, beats the program", () => {
+  const named = [{ id: "s", name: "api", tabs: [{ id: "tb", name: "FFmpeg", named: true }] }];
+  const what = p => plainTerminals([shell("a", 2)], [p], named, [])[0].what;
+  assert.equal(what(pane("a")), "FFmpeg");
+  assert.equal(what({ ...pane("a"), name: "encode" }), "encode");
+});
+
 test("agents, finished and hidden terminals are left out", () => {
   assert.deepEqual(list([shell("a"), shell("b", 1, { state: "finished" })], [{ address: "a" }]), []);
   assert.deepEqual(plainTerminals([shell("c")], [], spaces, []), []);

@@ -28,7 +28,8 @@ export function plainTerminals(terminals, panes, spaces, agents) {
       tab: pane.tab, tab_index: at.i, tab_name: at.tab.name,
       status, program: k.program, title: pane.title, focused: pane.focused,
       pinned: Boolean(k.labels?.["herdr.pinned"]), seq: 0, plain: true,
-      what: pane.name || running || k.program?.name || k.address,
+      // A name someone gave it says more than the program running in it.
+      what: pane.name || (at.tab.named && at.tab.name) || running || k.program?.name || k.address,
     }];
   });
 }

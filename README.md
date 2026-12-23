@@ -10,6 +10,7 @@ Take only the ones you want: each mod works on its own.
 | [tmux-leader](tmux-leader) | tmux-style prefix key menu | a key binding |
 | [onedev-pulls](onedev-pulls) | Pull requests from OneDev and GitHub | `tod` config, `gh` |
 | [onedev-builds](onedev-builds) | OneDev build status | `tod` config |
+| [terminal-list](terminal-list) | Agents and terminals in the sidebar, working or idle | a layout block |
 | [unlock-peek](unlock-peek) | Pops up a terminal named `unlock` for a passphrase prompt | a layout block |
 
 ## Install

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Keeps Claude Code's spend and limits for the agent-usage mod.
+"""Keeps Claude Code and Pi spend and limits for the agent-usage mod.
 
 usage.py record   Claude Code statusline JSON on stdin, passed through unchanged.
-usage.py report   This machine's totals as JSON.
+usage.py report   This machine's totals and the accounts' limits as JSON.
 """
 
 import fcntl
@@ -16,15 +16,39 @@ import time
 import urllib.request
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from stat import S_ISREG
 
 WINDOWS = ("five_hour", "seven_day")
+GO_WINDOWS = ("rolling", "weekly", "monthly")
 HEADROOM_URL = "http://127.0.0.1:8787/stats"
+GO_USAGE_URL = "https://opencode.ai/inference/go/v1/usage"
+GO_USAGE_TTL = 60
+PI_PROVIDER = "opencode-go"
+
+
+def state_base():
+    """Where all the agent-usage books are kept."""
+    base = os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state"
+    return Path(base) / "agent-usage"
 
 
 def state_dir():
-    """Where the books are kept."""
-    base = os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state"
-    return Path(base) / "agent-usage/claude"
+    """Where Claude Code's books are kept."""
+    return state_base() / "claude"
+
+
+def pi_state_dir():
+    """Where Pi's books are kept."""
+    return state_base() / "pi"
+
+
+def pi_sessions_dir():
+    """Where Pi keeps its session files."""
+    override = os.environ.get("PI_CODING_AGENT_SESSION_DIR")
+    if override:
+        return Path(override)
+    agent = os.environ.get("PI_CODING_AGENT_DIR") or Path.home() / ".pi/agent"
+    return Path(agent) / "sessions"
 
 
 def load(path):
@@ -125,8 +149,208 @@ def headroom_limits():
         return {}
 
 
-def report(today=None, headroom=headroom_limits):
-    """This machine's spend and the account's limits."""
+def opencode_key():
+    """The OpenCode Go API key, from the environment or its usual file."""
+    key = (os.environ.get("OPENCODE_API_KEY") or "").strip()
+    if key:
+        return key
+    try:
+        path = Path.home() / ".config/claude/opencode-go.key"
+        return path.read_text(encoding="utf-8").strip() or None
+    except OSError:
+        return None
+
+
+def go_reading(resets, pct):
+    """One Go meter from its ISO reset time and percent."""
+    try:
+        reset = datetime.fromisoformat(resets.replace("Z", "+00:00"))
+    except (AttributeError, ValueError):
+        return None
+    return reading(pct, int(reset.timestamp()))
+
+
+def parse_go(payload):
+    """The three Go meters from a usage response."""
+    usage = payload.get("usage") if isinstance(payload, dict) else None
+    if not isinstance(usage, dict):
+        return {}
+    limits = {}
+    for name in GO_WINDOWS:
+        window = usage.get(name)
+        if not isinstance(window, dict) or not isinstance(window.get("resetsAt"), str):
+            continue
+        found = go_reading(window["resetsAt"], window.get("percent"))
+        if found:
+            limits[name] = found
+    return limits
+
+
+def go_limits():
+    """OpenCode Go's usage meters for this account, cached for a minute."""
+    path = pi_state_dir() / "go.json"
+    cached = load(path)
+    limits = cached.get("limits") if isinstance(cached, dict) else None
+    saved = cached.get("at") if isinstance(cached, dict) else None
+    if not isinstance(limits, dict):
+        limits = {}
+    if limits and isinstance(saved, (int, float)) and time.time() - saved < GO_USAGE_TTL:
+        return limits
+    key = opencode_key()
+    if not key:
+        return limits
+    try:
+        request = urllib.request.Request(
+            GO_USAGE_URL,
+            headers={
+                "Authorization": f"Bearer {key}",
+                "Accept": "application/json",
+                "User-Agent": "herdr-agent-usage/1.0",
+            },
+        )
+        with urllib.request.urlopen(request, timeout=4) as response:
+            payload = json.load(response)
+        limits = parse_go(payload)
+        save(path, {"at": time.time(), "limits": limits})
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    return limits
+
+
+def local_day(timestamp):
+    """The local date of an ISO timestamp from a Pi session entry."""
+    if not isinstance(timestamp, str):
+        return None
+    try:
+        moment = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if moment.tzinfo:
+        moment = moment.astimezone()
+    return moment.date().isoformat()
+
+
+def pi_entry(entry, provider):
+    """A Pi session entry's (provider, local day, cost)."""
+    kind = entry.get("type")
+    if kind == "message":
+        message = entry.get("message")
+        if not isinstance(message, dict) or message.get("role") != "assistant":
+            return provider, None, 0.0
+        provider = message.get("provider") or provider
+        usage = message.get("usage")
+    elif kind in ("usage", "compaction", "branch_summary"):
+        provider = entry.get("provider") or provider
+        usage = entry.get("usage")
+    else:
+        return provider, None, 0.0
+    if provider != PI_PROVIDER or not isinstance(usage, dict):
+        return provider, None, 0.0
+    cost = usage.get("cost")
+    cost = cost.get("total") if isinstance(cost, dict) else None
+    if not isinstance(cost, (int, float)) or not math.isfinite(cost) or cost <= 0:
+        return provider, None, 0.0
+    return provider, local_day(entry.get("timestamp")), cost
+
+
+def _read_pi_chunk(chunk, provider, days, start, end):
+    """Adds the spend in whole lines of one Pi session chunk to days."""
+    complete = chunk.rfind(b"\n") + 1
+    for line in chunk[:complete].splitlines():
+        if b'"usage"' not in line:
+            continue
+        try:
+            entry = json.loads(line)
+        except (ValueError, UnicodeDecodeError):
+            continue
+        if not isinstance(entry, dict):
+            continue
+        provider, day, cost = pi_entry(entry, provider)
+        if day and cost and start <= day <= end:
+            days[day] = days.get(day, 0) + cost
+    return provider, complete
+
+
+def _read_pi_file(path, info, old, start, end):
+    """Reads the part of a Pi session file that is new since old."""
+    if (
+        info.st_ino == old.get("inode")
+        and info.st_size == old.get("size")
+        and info.st_mtime_ns == old.get("mtime_ns")
+    ):
+        return old
+    offset = old.get("offset", 0)
+    days = dict(old.get("days") or {})
+    provider = old.get("provider")
+    if info.st_ino != old.get("inode") or info.st_size < offset:
+        offset, days, provider = 0, {}, None
+    try:
+        with path.open("rb") as handle:
+            handle.seek(offset)
+            chunk = handle.read()
+    except OSError:
+        return old
+    provider, complete = _read_pi_chunk(chunk, provider, days, start, end)
+    return {
+        "inode": info.st_ino,
+        "size": info.st_size,
+        "mtime_ns": info.st_mtime_ns,
+        "offset": offset + complete,
+        "provider": provider,
+        "days": days,
+    }
+
+
+def _sum_pi_days(states, start, end):
+    """Adds the per-day totals of the cached sessions inside the week."""
+    spent = {}
+    for state in states:
+        for day, usd in (state.get("days") or {}).items():
+            if start <= day <= end:
+                spent[day] = spent.get(day, 0) + usd
+    return spent
+
+
+def pi_spend(today=None):
+    """This machine's Pi spend for the last week, per local day.
+
+    Pi writes one JSONL file per session and appends to it, so each file is
+    read only from where the last report stopped.
+    """
+    today = today or date.today()
+    start = (today - timedelta(days=6)).isoformat()
+    end = today.isoformat()
+    cache_path = pi_state_dir() / "sessions.json"
+    cache = load(cache_path)
+    if not isinstance(cache, dict):
+        cache = {}
+    current = {}
+    recorded = False
+    cutoff = time.time() - 8 * 86400
+    try:
+        files = list(pi_sessions_dir().glob("**/*.jsonl"))
+    except OSError:
+        files = []
+    for path in files:
+        key = str(path)
+        try:
+            info = path.stat()
+        except OSError:
+            continue
+        if not S_ISREG(info.st_mode) or info.st_mtime < cutoff:
+            continue
+        state = _read_pi_file(path, info, cache.get(key) or {}, start, end)
+        if state is None:
+            continue
+        recorded = True
+        current[key] = state
+    spent = _sum_pi_days(current.values(), start, end)
+    save(cache_path, current)
+    return spent, recorded
+
+
+def report(today=None, headroom=headroom_limits, go=go_limits):
+    """This machine's spend and the accounts' limits."""
     today = today or date.today()
     week_start = (today - timedelta(days=6)).isoformat()
     root = state_dir()
@@ -143,11 +367,15 @@ def report(today=None, headroom=headroom_limits):
         for day, usd in load(path).get("days", {}).items():
             if week_start <= day <= today.isoformat():
                 spent[day] = spent.get(day, 0) + usd
+    pi_days, pi_recording = pi_spend(today)
+    for day, usd in pi_days.items():
+        spent[day] = spent.get(day, 0) + usd
     return {
         "host": socket.gethostname(),
-        "recording": bool(sessions),
+        "recording": bool(sessions) or pi_recording,
         "days": spent,
         "limits": merge(load(root / "limits.json"), headroom()),
+        "go": go(),
     }
 
 

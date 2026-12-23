@@ -11,7 +11,7 @@ Take only the ones you want: each mod works on its own.
 | [onedev-pulls](onedev-pulls) | Pull requests from OneDev and GitHub | `tod` config, `gh` |
 | [onedev-builds](onedev-builds) | OneDev build status | `tod` config |
 | [terminal-list](terminal-list) | Agents and terminals in the sidebar, working or idle | a layout block |
-| [agent-usage](agent-usage) | Claude Code limits and spend along the bottom | `python3`, a layout block, a statusline edit |
+| [agent-usage](agent-usage) | Claude Code and Pi limits and spend along the bottom | `python3`, a layout block, a statusline edit, an optional OpenCode Go key for Pi limits |
 | [unlock-peek](unlock-peek) | Pops up a terminal named `unlock` for a passphrase prompt | a layout block |
 
 ## Install

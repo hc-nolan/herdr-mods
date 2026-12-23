@@ -6,10 +6,10 @@ import json
 import os
 import subprocess
 import sys
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-import pytest
+import pytest  # pylint: disable=import-error
 
 import usage
 
@@ -19,6 +19,8 @@ TODAY = date(2026, 3, 10)
 @pytest.fixture
 def state(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    monkeypatch.setenv("PI_CODING_AGENT_SESSION_DIR", str(tmp_path / "pi-sessions"))
+    monkeypatch.delenv("OPENCODE_API_KEY", raising=False)
     return tmp_path
 
 
@@ -29,8 +31,8 @@ def status(total, session="s1", model="claude-x", limits=None):
     return data
 
 
-def report(day=TODAY, headroom=None):
-    return usage.report(today=day, headroom=lambda: headroom or {})
+def report(day=TODAY, headroom=None, go=None):
+    return usage.report(today=day, headroom=lambda: headroom or {}, go=lambda: go or {})
 
 
 def test_nothing_recorded(state):
@@ -107,3 +109,97 @@ def test_limit_without_a_reset_is_ignored_and_cost_still_counts(state):
     usage.record(status(1.0, limits=limits), TODAY)
     result = report()
     assert (result["limits"], result["days"]) == ({}, {"2026-03-10": 1.0})
+
+
+def test_go_usage_reads_all_three_meters(state, monkeypatch):
+    monkeypatch.setenv("OPENCODE_API_KEY", "test-key")
+    body = {"usage": {
+        "rolling": {"status": "ok", "percent": 30, "resetsAt": "2026-11-21T15:00:00.000Z"},
+        "weekly": {
+            "status": "rate-limited", "percent": 100, "resetsAt": "2026-11-23T00:00:00.000Z",
+        },
+        "monthly": {"status": "ok", "percent": 50, "resetsAt": "2026-12-01T00:00:00.000Z"},
+    }}
+
+    class Response:
+        """A response holding the Go usage JSON."""
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self):
+            return json.dumps(body).encode()
+
+    seen = {}
+
+    def urlopen(request, timeout=None):
+        seen["url"] = request.full_url
+        seen["auth"] = request.get_header("Authorization")
+        seen["agent"] = request.get_header("User-agent")
+        return Response()
+
+    monkeypatch.setattr(usage.urllib.request, "urlopen", urlopen)
+    limits = usage.go_limits()
+    assert seen == {
+        "url": usage.GO_USAGE_URL,
+        "auth": "Bearer test-key",
+        "agent": "herdr-agent-usage/1.0",
+    }
+    assert limits["rolling"] == {
+        "pct": 30,
+        "resets_at": int(datetime(2026, 11, 21, 15, tzinfo=timezone.utc).timestamp()),
+    }
+    assert limits["weekly"]["pct"] == 100
+    assert limits["monthly"]["pct"] == 50
+
+
+def test_go_usage_without_a_key_is_empty(state, monkeypatch):
+    monkeypatch.setenv("HOME", str(state))
+    assert not usage.go_limits()
+
+
+def test_go_parse_keeps_good_meters_when_one_reset_is_bad():
+    payload = {"usage": {
+        "rolling": {"percent": 10, "resetsAt": "not a time"},
+        "weekly": {"percent": 20, "resetsAt": "2026-11-23T00:00:00Z"},
+        "monthly": {"percent": 30, "resetsAt": "2026-12-01T00:00:00Z"},
+    }}
+    limits = usage.parse_go(payload)
+    assert sorted(limits) == ["monthly", "weekly"]
+
+
+def _pi_message(total, provider="opencode-go", timestamp="2026-03-10T12:00:00"):
+    return {"type": "message", "timestamp": timestamp, "message": {
+        "role": "assistant", "provider": provider, "model": "x", "content": [],
+        "usage": {"cost": {"total": total}},
+    }}
+
+
+def test_pi_spend_reads_new_lines_once_and_skips_other_providers(state):
+    sessions = Path(os.environ["PI_CODING_AGENT_SESSION_DIR"])
+    sessions.mkdir()
+    path = sessions / "s.jsonl"
+    day = usage.local_day("2026-03-10T12:00:00")
+    path.write_text("\n".join(json.dumps(entry) for entry in (
+        _pi_message(2.0),
+        _pi_message(9.0, provider="qwen4-desk"),
+        {"type": "message", "timestamp": "2026-03-10T12:00:00", "message": "oops"},
+    )) + "\n")
+    assert usage.pi_spend(TODAY) == ({day: 2.0}, True)
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(_pi_message(1.0)) + "\n")
+    assert usage.pi_spend(TODAY) == ({day: 3.0}, True)
+
+
+def test_report_adds_pi_spend_and_go_limits(state):
+    sessions = Path(os.environ["PI_CODING_AGENT_SESSION_DIR"])
+    sessions.mkdir()
+    (sessions / "s.jsonl").write_text(json.dumps(_pi_message(1.5)) + "\n")
+    day = usage.local_day("2026-03-10T12:00:00")
+    limits = {"rolling": {"pct": 30, "resets_at": 200}}
+    result = report(go=limits)
+    assert result["days"][day] == 1.5
+    assert result["go"] == limits

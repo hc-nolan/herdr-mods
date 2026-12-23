@@ -19,9 +19,11 @@ export function totals(reports, now) {
   const limits = {};
   for (const r of reports) {
     dates.forEach((date, i) => { days[i] += r.days[date] ?? 0; });
-    for (const [name, w] of Object.entries(r.limits)) {
-      const have = limits[name];
-      if (!have || w.resets_at > have.resets_at || (w.resets_at === have.resets_at && w.pct > have.pct)) limits[name] = w;
+    for (const group of [r.limits, r.go]) {
+      for (const [name, w] of Object.entries(group || {})) {
+        const have = limits[name];
+        if (!have || w.resets_at > have.resets_at || (w.resets_at === have.resets_at && w.pct > have.pct)) limits[name] = w;
+      }
     }
   }
   // A window past its reset is empty until someone reports the next one.
@@ -41,13 +43,29 @@ export function until(resetsAt, now) {
   return hours ? `${hours}h ${minutes % 60}m` : `${minutes}m`;
 }
 
-// Each window is metered in its own unit: five hours, or seven days.
-export const WINDOWS = { five_hour: { label: "5h", parts: 5, seconds: 5 * 3600 }, seven_day: { label: "week", parts: 7, seconds: 7 * 86400 } };
+// Each window is metered in its own unit: five hours, a week, or a month.
+// A null window length leaves out the pace line, for a window whose start
+// is not fixed by the API.
+export const WINDOWS = {
+  five_hour: { label: "5h", parts: 5, seconds: 5 * 3600 },
+  seven_day: { label: "week", parts: 7, seconds: 7 * 86400 },
+  rolling: { label: "5h", parts: 5, seconds: 5 * 3600 },
+  weekly: { label: "week", parts: 7, seconds: 7 * 86400 },
+  monthly: { label: "month", parts: 4, seconds: null },
+};
 
-// How far through its window a limit is, 0 to 1; null once it has reset.
+// The status line always shows each provider's group, in this order.
+export const PROVIDERS = [
+  { id: "claude", label: "Claude", windows: ["five_hour", "seven_day"] },
+  { id: "opencode", label: "OpenCode", windows: ["rolling", "weekly", "monthly"] },
+];
+
+// How far through its window a limit is, 0 to 1; null once it has reset or
+// when the window's length is unknown.
 export function elapsed(name, w, now) {
-  if (w.resets_at === null) return null;
-  return Math.min(1, Math.max(0, 1 - (w.resets_at - now / 1000) / WINDOWS[name].seconds));
+  const seconds = WINDOWS[name]?.seconds;
+  if (w.resets_at === null || !seconds) return null;
+  return Math.min(1, Math.max(0, 1 - (w.resets_at - now / 1000) / seconds));
 }
 
 // "high" near the limit, "ahead" when use outruns the clock.

@@ -31,6 +31,17 @@ test("pace, level and segment fill", () => {
   assert.deepEqual([0, 1, 2].map((i) => fill(30, i, 5)), [1, 0.5, 0]);
 });
 
+test("open-code go meters merge with Claude limits", () => {
+  const go = (resets, pct, limits = {}) => ({ days: {}, limits, go: { rolling: { pct, resets_at: resets }, monthly: { pct: 10, resets_at: 2e9 + 10 } } });
+  const t = totals([go(2e9, 90), go(2e9 + 10, 5, { five_hour: { pct: 20, resets_at: 2e9 } })], NOON);
+  assert.deepEqual([t.limits.rolling.pct, t.limits.monthly.pct, t.limits.five_hour.pct], [5, 10, 20]);
+});
+
+test("a window with no known length has no pace line", () => {
+  assert.equal(elapsed("monthly", { resets_at: 3600 }, 0), null);
+  assert.equal(elapsed("monthly", { resets_at: null }, 0), null);
+});
+
 test("an old report ages out instead of counting as today", () => {
   const old = report(1, 5);
   const dayLater = totals([old], new Date(2026, 2, 11, 12).getTime());

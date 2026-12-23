@@ -5,9 +5,9 @@ import { checking, run, terminals } from "herdr";
 
 export default class UnlockPeek extends View {
   init(_props, cx) {
+    if (checking()) return;
     const seen = new Set();
     cx.timer.every(500, () => {
-      if (checking()) return;
       for (const t of terminals()) {
         if (t.name !== "unlock" || seen.has(t.address)) continue;
         seen.add(t.address);

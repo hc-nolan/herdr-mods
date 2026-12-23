@@ -2,7 +2,7 @@
 // machines you run them on. usage.py on each does the counting.
 import { View, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { checking, exec, hc, props, settings, theme, window } from "herdr";
+import { checking, exec, hc, props, setShared, settings, shared, theme, window } from "herdr";
 import { totals, tile, money, PROVIDERS } from "./totals.js";
 
 const SCRIPT = 'python3 "${HERDR_APP_HOME:-$HOME/.config/herdr-app}/mods/agent-usage/usage.py" report';
@@ -12,6 +12,15 @@ const TEXT = 10;
 const CELL = TEXT * 0.6;
 const PAD = 10;
 const GAP = 10;
+const FOLD_MS = 220;
+const FOLDED = "agent-usage.folded";
+
+// Each provider's own colors, the same in every theme: Claude's orange, and
+// OpenCode's logo ink, which has no hue. https://opencode.ai/brand
+const BRANDS = {
+  claude: { fill: "#D97757", ink: "#1F1F1F" },
+  opencode: { fill: "#1F1F1F", ink: "#EEEEEE" },
+};
 
 export default class AgentUsage extends View {
   init(_props, cx) {
@@ -23,7 +32,11 @@ export default class AgentUsage extends View {
     this.failed = new Set();
     this.busy = false;
     this.known = [];
-    this.width = Infinity;
+    // Measured widths, zoom included: the providers' part of the line, and
+    // each name.
+    this.sizes = {};
+    this.open = {};
+    this.moving = 0;
     if (checking()) return;
     cx.timer.every(60000, (cx) => {
       if (window()?.visible !== false) this.reload(cx);
@@ -68,6 +81,24 @@ export default class AgentUsage extends View {
     cx.notify();
   }
 
+  // Notes an element's width, which the tiles' room is worked out from.
+  measured(el, name) {
+    return el.id(`agent-usage-${name}`).on_size_change(({ width }, cx) => {
+      if (width === this.sizes[name]) return;
+      this.sizes[name] = width;
+      cx.notify();
+    });
+  }
+
+  toggle(id, cx) {
+    // Widths slide only for a fold, so resizing the window does not lag.
+    this.moving += 1;
+    cx.timer.after(FOLD_MS + 80, (cx) => { this.moving -= 1; cx.notify(); });
+    const folded = shared(FOLDED) ?? {};
+    setShared(FOLDED, { ...folded, [id]: !folded[id] });
+    cx.notify();
+  }
+
   machine(on) {
     const report = this.reports.get(on);
     // Unreachable, or nothing recorded there yet, is not ok.
@@ -90,14 +121,21 @@ export default class AgentUsage extends View {
     const machines = this.targets.map((on) => this.machine(on));
     const amounts = ({ recorded, today, week }) => (recorded ? [money(today), money(week)] : ["$-.--", "$-.--"]);
 
-    // Reset times and the 7 days go when the line would not fit with them.
+    const folded = shared(FOLDED) ?? {};
     const across = (texts) => texts.reduce((sum, text) => sum + text.length * CELL + GAP, 2 * PAD - GAP);
-    const needed = groups.reduce((sum, { id, spend, tiles }) => {
-      const [today, week] = amounts(spend);
-      const wide = tiles.map((x) => across([`${x.label} ${x.value}`, x.lasts, x.resets].filter(Boolean)));
-      return sum + across([id]) + across([`today ${today}`, `7d ${week}`]) + GAP + 34 + wide.reduce((a, b) => a + b, 0);
-    }, across(machines.map((m) => `${m.name}   `)));
-    const narrow = needed > this.width;
+    for (const group of groups) {
+      const [today, week] = amounts(group.spend);
+      group.needs = across([`today ${today}`, `7d ${week}`]) + GAP + 34 + group.tiles.reduce((sum, x) =>
+        sum + across([`${x.label} ${x.value}`, x.lasts, x.resets].filter(Boolean)), 0);
+    }
+    // The open providers share the room the names leave.
+    const shown = groups.filter(({ id }) => !folded[id]);
+    const needed = shown.reduce((sum, { needs }) => sum + needs, 0);
+    const size = (name) => (this.sizes[name] ?? 0) / (settings()?.zoom || 1);
+    const room = Math.max(0, groups.reduce((left, { id }) => left - size(id), size("line")));
+    for (const { id, needs } of shown) this.open[id] = Math.floor(room * needs / needed);
+    // Reset times and the 7 days go when the line would not fit with them.
+    const narrow = needed > room;
 
     const strong = (text, color) => div().font_bold().text_color(color).child(text);
     const cell = () => h_flex().h_full().flex_none().px(PAD).gap(GAP).items_center().whitespace_nowrap();
@@ -140,21 +178,27 @@ export default class AgentUsage extends View {
         .when(!narrow, (el) => el.child(amount("7d", week)).child(spark(spend)));
     };
 
-    const chips = { claude: [t.selection, t.foreground], opencode: [t.foreground, t.background] };
-    const chip = (id) => cell().bg(chips[id][0]).child(strong(id, chips[id][1]));
+    const chip = (id) => {
+      const label = `${folded[id] ? "Show" : "Hide"} ${id} usage`;
+      return this.measured(cell(), id).when(id !== groups[0].id, (el) => el.border_l(1).border_color(t.border)).bg(BRANDS[id].fill).cursor_pointer().tooltip(label).accessibility_label(label)
+        .on_click((_event, cx) => this.toggle(id, cx)).child(strong(id, BRANDS[id].ink));
+    };
+    // A folding provider's tiles keep their width and slide left behind its
+    // name; the other's stretch into the room.
+    const slides = (el) => el.transition("width", { duration: this.moving ? FOLD_MS : 1, easing: "ease-in-out" });
+    const body = ({ id, spend, tiles }) => slides(div().id(`agent-usage-${id}-body`).relative().h_full().flex_none().overflow_hidden()
+      .w(folded[id] ? 0 : this.open[id] ?? 0))
+      .child(slides(h_flex().id(`agent-usage-${id}-tiles`).absolute().top(0).right(0).h_full().w(this.open[id] ?? 0))
+        .children([...tiles.map(limit), spent(spend)]));
     const mark = ({ name, ok }) => h_flex().gap(CELL).items_center().h(16)
       .when(!ok, (el) => el.px(6).bg(t.blocked).text_color(t.foreground))
       .child(div().size(5).when(ok, (el) => el.bg(t.ansi2)).when(!ok, (el) => el.border(1).border_color(t.foreground)))
       .child(name);
 
-    return h_flex().id("agent-usage").size_full().overflow_hidden().bg(t.chrome).border_t(1).border_color(t.border)
+    return h_flex().size_full().overflow_hidden().bg(t.chrome).border_t(1).border_color(t.border)
       .font_family(settings()?.font_family || "JetBrains Mono").text_size(TEXT).text_color(t.muted)
-      .on_size_change(({ width }, cx) => {
-        if (width === this.width) return;
-        this.width = width;
-        cx.notify();
-      })
-      .children(groups.flatMap(({ id, spend, tiles }) => [chip(id), ...tiles.map(limit), spent(spend)]))
+      .child(this.measured(h_flex(), "line").flex_1().min_w(0).h_full().overflow_hidden()
+        .children(groups.flatMap((group) => [chip(group.id), body(group)])))
       .when(machines.length > 0, (el) => el.child(cell().border_l(1).border_color(t.border).children(machines.map(mark))));
   }
 }

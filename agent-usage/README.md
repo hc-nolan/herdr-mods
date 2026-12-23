@@ -89,6 +89,9 @@ window's time has passed.
 The monthly window is taken to start on the same day of the month before its
 reset, since the endpoint does not give its length.
 
+Click a provider's name to fold its tiles away behind it, and again to bring
+them back. The other provider takes the room. Herdr remembers what is folded.
+
 When the window is too narrow for everything, reset times and the 7-day spend
 drop out. "lasts" stays.
 

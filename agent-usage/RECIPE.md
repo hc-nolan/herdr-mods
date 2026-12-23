@@ -7,7 +7,8 @@ A 32 pt line along the bottom of the window showing Claude Code's and Pi's
 
 **What you see:** full-height tiles edge to edge on the chrome color, split by
 1 pt borders, in 10 pt monospace. For each provider: a name chip ("claude" on
-the selection color, "opencode" inverted), a tile per limit (Claude 5h and week;
+its orange #D97757 with #1F1F1F text, "opencode" in its logo ink #EEEEEE on
+#1F1F1F), a tile per limit (Claude 5h and week;
 OpenCode 5h, week and month) that grow to fill the line, then "today $…",
 "7d $…" and seven bars over a dotted grid, today's in the foreground color. At
 the right, a mark per machine. A limit tile has its label and bold percentage
@@ -22,7 +23,9 @@ At 100% the whole tile is the blocked color and says "used up".
 Without data a tile says "no data" with no fill or tick, and spend says "$-.--".
 A machine that is unreachable or has recorded nothing is a chip in the blocked
 color with a hollow square; the others have a green square. When the line does
-not fit, reset times, the 7-day spend and its bars go. Nothing is clickable.
+not fit, reset times, the 7-day spend and its bars go. Clicking a name
+folds that provider: over 220 ms its tiles slide left behind the name while the
+other's stretch into the room. What is folded is kept with `setShared`.
 
 **Built from:** one `block` in the layout (32 pt, matching `sidebar-footer`
 so the top borders line up). `main.js` runs `usage.py report` here and, with

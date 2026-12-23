@@ -1,7 +1,7 @@
 // Modified from Herdr's sheet-side mod (Apache-2.0). See NOTICE.
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { agents, checking, layout, openOverlay, run, theme } from "herdr";
+import { checking, layout, openOverlay, run, theme } from "herdr";
 import { TerminalList, groupedBySpace } from "./list.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, toggleSidebar } from "./sidebar.js";
 
@@ -11,7 +11,7 @@ export default class Terminals extends View {
   }
 
   title(t, count) {
-    const needs = groupedBySpace() ? agents().filter(a => a.status === "blocked").length : 0;
+    const needs = groupedBySpace() ? this.list.needs : 0;
     return h_flex().gap(6).items_center().child("Terminals")
       .when(count > 0, el => el.child(div().text_color(t.dim).opacity(0.8).child(String(count))))
       .when(needs > 0, el => el.child(div().text_color(t.blocked).child(`${needs} ${needs === 1 ? "needs" : "need"} you`)));

@@ -293,6 +293,7 @@ export class TerminalList {
       || this.changed[b.agent.address].at - this.changed[a.agent.address].at
       || b.agent.seq - a.agent.seq);
     this.count = top.length;
+    this.needs = list.filter(a => a.status === "blocked").length;
     const pinned = top.filter(item => item.agent.pinned);
     const rest = top.filter(item => !item.agent.pinned);
 

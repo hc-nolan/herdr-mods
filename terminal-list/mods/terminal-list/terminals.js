@@ -16,7 +16,7 @@ export function terminalStatus(k) {
 export function plainTerminals(terminals, panes, spaces, agents) {
   const taken = new Set(agents.map(a => a.address));
   const panesBy = new Map(panes.filter(p => p.terminal).map(p => [p.terminal, p]));
-  const tabs = new Map(spaces.flatMap(s => (s.tabs ?? []).map((tab, i) => [tab.id, { space: s, tab, i }])));
+  const tabs = new Map(spaces.flatMap(s => (s.tabs ?? []).map(tab => [tab.id, { space: s, tab }])));
   return terminals.flatMap(k => {
     const pane = panesBy.get(k.address);
     const at = pane && tabs.get(pane.tab);
@@ -25,7 +25,7 @@ export function plainTerminals(terminals, panes, spaces, agents) {
     const running = status === "idle" ? null : k.foreground?.name;
     return [{
       address: k.address, pane: pane.pane, space: at.space.id, space_name: at.space.name,
-      tab: pane.tab, tab_index: at.i, tab_name: at.tab.name,
+      tab: pane.tab, tab_name: at.tab.name,
       status, program: k.program, title: pane.title, focused: pane.focused,
       pinned: Boolean(k.labels?.["herdr.pinned"]), seq: 0, plain: true,
       // A name someone gave it says more than the program running in it.

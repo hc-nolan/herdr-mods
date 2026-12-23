@@ -5,7 +5,9 @@ usage.py record   Claude Code statusline JSON on stdin, passed through unchanged
 usage.py report   This machine's totals as JSON.
 """
 
+import fcntl
 import json
+import math
 import os
 import re
 import socket
@@ -41,6 +43,14 @@ def save(path, data):
     os.replace(tmp, path)
 
 
+def reading(pct, resets_at):
+    """One limit window, or nothing if either figure is missing."""
+    for value in (pct, resets_at):
+        if not isinstance(value, (int, float)) or not math.isfinite(value):
+            return None
+    return {"pct": pct, "resets_at": resets_at}
+
+
 def newer(old, new):
     """The later of two readings of one limit window; use only rises within it."""
     return max(
@@ -60,15 +70,21 @@ def record(status, today=None):
     """Takes in one statusline update."""
     today = today or date.today()
     root = state_dir()
+    root.mkdir(parents=True, exist_ok=True)
+    # Sessions share these files, so only one may read and rewrite at a time.
+    with open(root / "lock", "w", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        update(root, status, today)
 
+
+def update(root, status, today):
+    """The books, changed while the lock is held."""
     limits = {}
     for name in WINDOWS:
         window = (status.get("rate_limits") or {}).get(name) or {}
-        if "used_percentage" in window and "resets_at" in window:
-            limits[name] = {
-                "pct": window["used_percentage"],
-                "resets_at": window["resets_at"],
-            }
+        found = reading(window.get("used_percentage"), window.get("resets_at"))
+        if found:
+            limits[name] = found
     if limits:
         path = root / "limits.json"
         save(path, merge(load(path), limits))
@@ -85,7 +101,7 @@ def record(status, today=None):
     spent = total - last if total >= last else total
     days = state.get("days", {})
     # Other providers' models are priced as if they were Claude's, so skip them.
-    if spent > 0 and (not model or model.startswith("claude")):
+    if spent > 0 and (not model or "claude" in model):
         days[today.isoformat()] = days.get(today.isoformat(), 0) + spent
     if total != last:
         save(path, {"last": total, "days": days})
@@ -101,10 +117,9 @@ def headroom_limits():
             window = latest.get(name)
             if window and window.get("resets_at"):
                 reset = datetime.fromisoformat(window["resets_at"].replace("Z", "+00:00"))
-                limits[name] = {
-                    "pct": window["utilization_pct"],
-                    "resets_at": int(reset.timestamp()),
-                }
+                found = reading(window.get("utilization_pct"), int(reset.timestamp()))
+                if found:
+                    limits[name] = found
         return limits
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return {}
@@ -113,26 +128,25 @@ def headroom_limits():
 def report(today=None, headroom=headroom_limits):
     """This machine's spend and the account's limits."""
     today = today or date.today()
-    # The last seven days, oldest first.
-    days = [(today - timedelta(days=ago)).isoformat() for ago in range(6, -1, -1)]
+    week_start = (today - timedelta(days=6)).isoformat()
     root = state_dir()
-    spent = dict.fromkeys(days, 0)
+    spent = {}
+    # Session files are never deleted: a resumed session needs its last total.
     sessions = list((root / "sessions").glob("*.json"))
     for path in sessions:
         try:
             # Untouched for over a week: nothing in it can still count.
             if time.time() - path.stat().st_mtime > 8 * 86400:
-                path.unlink()
                 continue
         except OSError:
             continue
         for day, usd in load(path).get("days", {}).items():
-            if day in spent:
-                spent[day] += usd
+            if week_start <= day <= today.isoformat():
+                spent[day] = spent.get(day, 0) + usd
     return {
         "host": socket.gethostname(),
         "recording": bool(sessions),
-        "days": list(spent.values()),
+        "days": spent,
         "limits": merge(load(root / "limits.json"), headroom()),
     }
 
@@ -146,6 +160,8 @@ def main(argv):
         # Pass it on first: the statusline behind us matters more than our books.
         sys.stdout.buffer.write(raw)
         sys.stdout.flush()
+        # Close it too, so the statusline is not kept waiting while we record.
+        os.close(sys.stdout.fileno())
         try:
             record(json.loads(raw))
         except Exception as error:  # pylint: disable=broad-exception-caught

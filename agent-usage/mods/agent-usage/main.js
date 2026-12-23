@@ -2,10 +2,10 @@
 // you run it on. usage.py on each does the counting.
 import { View, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { checking, exec, machines, props, theme, window } from "herdr";
+import { checking, exec, hc, props, theme, window } from "herdr";
 import { totals, money, until, elapsed, level, fill, WINDOWS } from "./totals.js";
 
-const SCRIPT = 'python3 "$HOME/.config/herdr-app/mods/agent-usage/usage.py" report';
+const SCRIPT = 'python3 "${HERDR_APP_HOME:-$HOME/.config/herdr-app}/mods/agent-usage/usage.py" report';
 
 export default class AgentUsage extends View {
   init(_props, cx) {
@@ -16,6 +16,7 @@ export default class AgentUsage extends View {
     this.targets = [];
     this.failed = new Set();
     this.busy = false;
+    this.known = [];
     if (checking()) return;
     cx.timer.every(60000, (cx) => {
       if (window()?.visible !== false) this.reload(cx);
@@ -23,11 +24,26 @@ export default class AgentUsage extends View {
     cx.spawn((cx) => this.reload(cx));
   }
 
+  // Every registered machine, with or without a space open on it.
+  async registered() {
+    try {
+      const out = await hc(["machine", "ls", "--json"]);
+      if (out.code !== 0) throw new Error(out.stderr);
+      this.known = JSON.parse(out.stdout).machines.map((m) => m.name);
+    } catch (error) {
+      console.warn(`agent-usage: listing machines: ${error.message}`);
+    }
+    return this.known;
+  }
+
   async reload(cx) {
     if (this.busy) return;
     this.busy = true;
-    const known = machines().map((m) => m.name);
+    const known = await this.registered();
     const targets = [null, ...this.machines.filter((name) => known.includes(name))];
+    for (const on of this.reports.keys()) {
+      if (!targets.includes(on)) this.reports.delete(on);
+    }
     await Promise.all(targets.map(async (on) => {
       try {
         const out = await exec("sh", ["-c", SCRIPT], { on, timeout: 15000 });

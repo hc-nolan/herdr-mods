@@ -48,7 +48,8 @@ always counted, so the same list works on each of them.
   has its whole cost counted on that day.
 - Each machine has a mark: a dot when its spend is coming in, a red ring when
   it cannot be reached or has recorded nothing yet. The last figures of an
-  unreachable one stay in the total until the app restarts.
+  unreachable one stay in the total, under the days they were spent, until the
+  app restarts.
 
 ## Reading the meters
 
@@ -56,4 +57,6 @@ The 5-hour meter has a segment per hour, the weekly one a segment per day. The
 white line is how much of the window has passed. A meter turns amber when use is
 ahead of that line, and red from 80%.
 
-The books are in `~/.local/state/agent-usage/`.
+The books are in `~/.local/state/agent-usage/claude/` (under
+`$XDG_STATE_HOME` if set). If you set `HERDR_APP_HOME`, use that folder in the
+statusline command too.

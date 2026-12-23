@@ -1,12 +1,24 @@
 // Adding up the reports usage.py gives, one per machine, and wording them.
 
+// The dates usage.py files spend under, oldest first.
+export function lastSevenDays(now) {
+  const two = (n) => String(n).padStart(2, "0");
+  return [6, 5, 4, 3, 2, 1, 0].map((ago) => {
+    const d = new Date(now);
+    d.setDate(d.getDate() - ago);
+    return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+  });
+}
+
 // Limits are the account's, so machines repeat each other: keep the latest
 // window, and within it the highest use.
 export function totals(reports, now) {
+  // By date, so an old report ages out instead of passing for today's.
+  const dates = lastSevenDays(now);
   const days = Array(7).fill(0);
   const limits = {};
   for (const r of reports) {
-    r.days.forEach((usd, i) => { days[i] += usd; });
+    dates.forEach((date, i) => { days[i] += r.days[date] ?? 0; });
     for (const [name, w] of Object.entries(r.limits)) {
       const have = limits[name];
       if (!have || w.resets_at > have.resets_at || (w.resets_at === have.resets_at && w.pct > have.pct)) limits[name] = w;

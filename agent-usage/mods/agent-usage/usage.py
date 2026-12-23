@@ -23,6 +23,8 @@ GO_WINDOWS = ("rolling", "weekly", "monthly")
 HEADROOM_URL = "http://127.0.0.1:8787/stats"
 GO_USAGE_URL = "https://opencode.ai/inference/go/v1/usage"
 GO_USAGE_TTL = 60
+# How long the last limits stand in for a failing fetch.
+GO_USAGE_GRACE = 600
 PI_PROVIDER = "opencode-go"
 
 
@@ -188,16 +190,17 @@ def parse_go(payload):
 
 def go_limits():
     """OpenCode Go's usage meters for this account, cached for a minute."""
+    key = opencode_key()
+    if not key:
+        return {}
     path = pi_state_dir() / "go.json"
     cached = load(path)
     limits = cached.get("limits") if isinstance(cached, dict) else None
     saved = cached.get("at") if isinstance(cached, dict) else None
-    if not isinstance(limits, dict):
-        limits = {}
-    if limits and isinstance(saved, (int, float)) and time.time() - saved < GO_USAGE_TTL:
-        return limits
-    key = opencode_key()
-    if not key:
+    if not isinstance(limits, dict) or not isinstance(saved, (int, float)):
+        limits, saved = {}, 0
+    age = time.time() - saved
+    if limits and age < GO_USAGE_TTL:
         return limits
     try:
         request = urllib.request.Request(
@@ -209,12 +212,15 @@ def go_limits():
             },
         )
         with urllib.request.urlopen(request, timeout=4) as response:
-            payload = json.load(response)
-        limits = parse_go(payload)
-        save(path, {"at": time.time(), "limits": limits})
+            fresh = parse_go(json.load(response))
+        if fresh:
+            save(path, {"at": time.time(), "limits": fresh})
+            return fresh
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         pass
-    return limits
+    # One failed request should not blank the line, but old limits must not
+    # pass for current ones.
+    return limits if age < GO_USAGE_GRACE else {}
 
 
 def local_day(timestamp):
@@ -239,6 +245,9 @@ def pi_entry(entry, provider):
             return provider, None, 0.0
         provider = message.get("provider") or provider
         usage = message.get("usage")
+    elif kind == "model_change":
+        # Summaries do not name their provider, so follow the switches.
+        return entry.get("provider") or provider, None, 0.0
     elif kind in ("usage", "compaction", "branch_summary"):
         provider = entry.get("provider") or provider
         usage = entry.get("usage")
@@ -253,11 +262,11 @@ def pi_entry(entry, provider):
     return provider, local_day(entry.get("timestamp")), cost
 
 
-def _read_pi_chunk(chunk, provider, days, start, end):
-    """Adds the spend in whole lines of one Pi session chunk to days."""
+def _read_pi_chunk(chunk, provider, spent, start, end):
+    """Adds the spend in whole lines of one Pi session chunk to spent."""
     complete = chunk.rfind(b"\n") + 1
     for line in chunk[:complete].splitlines():
-        if b'"usage"' not in line:
+        if b'"usage"' not in line and b'"model_change"' not in line:
             continue
         try:
             entry = json.loads(line)
@@ -267,12 +276,15 @@ def _read_pi_chunk(chunk, provider, days, start, end):
             continue
         provider, day, cost = pi_entry(entry, provider)
         if day and cost and start <= day <= end:
-            days[day] = days.get(day, 0) + cost
+            # A forked session copies its parent's entries, ids and all.
+            spent[f"{entry.get('id')} {entry.get('timestamp')}"] = [day, cost]
     return provider, complete
 
 
 def _read_pi_file(path, info, old, start, end):
     """Reads the part of a Pi session file that is new since old."""
+    if "spent" not in old:
+        old = {}
     if (
         info.st_ino == old.get("inode")
         and info.st_size == old.get("size")
@@ -280,35 +292,37 @@ def _read_pi_file(path, info, old, start, end):
     ):
         return old
     offset = old.get("offset", 0)
-    days = dict(old.get("days") or {})
+    spent = dict(old.get("spent") or {})
     provider = old.get("provider")
     if info.st_ino != old.get("inode") or info.st_size < offset:
-        offset, days, provider = 0, {}, None
+        offset, spent, provider = 0, {}, None
     try:
         with path.open("rb") as handle:
             handle.seek(offset)
             chunk = handle.read()
     except OSError:
         return old
-    provider, complete = _read_pi_chunk(chunk, provider, days, start, end)
+    provider, complete = _read_pi_chunk(chunk, provider, spent, start, end)
     return {
         "inode": info.st_ino,
         "size": info.st_size,
         "mtime_ns": info.st_mtime_ns,
         "offset": offset + complete,
         "provider": provider,
-        "days": days,
+        "spent": {key: made for key, made in spent.items() if made[0] >= start},
     }
 
 
 def _sum_pi_days(states, start, end):
-    """Adds the per-day totals of the cached sessions inside the week."""
-    spent = {}
+    """Adds up the cached sessions inside the week, each entry once."""
+    entries = {}
     for state in states:
-        for day, usd in (state.get("days") or {}).items():
-            if start <= day <= end:
-                spent[day] = spent.get(day, 0) + usd
-    return spent
+        entries.update(state.get("spent") or {})
+    days = {}
+    for day, usd in entries.values():
+        if start <= day <= end:
+            days[day] = days.get(day, 0) + usd
+    return days
 
 
 def pi_spend(today=None):
@@ -325,7 +339,6 @@ def pi_spend(today=None):
     if not isinstance(cache, dict):
         cache = {}
     current = {}
-    recorded = False
     cutoff = time.time() - 8 * 86400
     try:
         files = list(pi_sessions_dir().glob("**/*.jsonl"))
@@ -340,13 +353,11 @@ def pi_spend(today=None):
         if not S_ISREG(info.st_mode) or info.st_mtime < cutoff:
             continue
         state = _read_pi_file(path, info, cache.get(key) or {}, start, end)
-        if state is None:
-            continue
-        recorded = True
-        current[key] = state
+        if state:
+            current[key] = state
     spent = _sum_pi_days(current.values(), start, end)
     save(cache_path, current)
-    return spent, recorded
+    return spent
 
 
 def report(today=None, headroom=headroom_limits, go=go_limits):
@@ -356,8 +367,7 @@ def report(today=None, headroom=headroom_limits, go=go_limits):
     root = state_dir()
     spent = {}
     # Session files are never deleted: a resumed session needs its last total.
-    sessions = list((root / "sessions").glob("*.json"))
-    for path in sessions:
+    for path in (root / "sessions").glob("*.json"):
         try:
             # Untouched for over a week: nothing in it can still count.
             if time.time() - path.stat().st_mtime > 8 * 86400:
@@ -367,13 +377,13 @@ def report(today=None, headroom=headroom_limits, go=go_limits):
         for day, usd in load(path).get("days", {}).items():
             if week_start <= day <= today.isoformat():
                 spent[day] = spent.get(day, 0) + usd
-    go_days, go_recording = pi_spend(today)
+    go_days = pi_spend(today)
     return {
         "host": socket.gethostname(),
-        "recording": bool(sessions),
+        "recording": bool(spent),
         "days": spent,
         "limits": merge(load(root / "limits.json"), headroom()),
-        "go_recording": go_recording,
+        "go_recording": bool(go_days),
         "go_days": go_days,
         "go": go(),
     }

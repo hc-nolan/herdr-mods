@@ -13,15 +13,17 @@ OpenCode 5h, week and month) that grow to fill the line, then "today $…",
 "7d $…" and seven bars over a dotted grid, today's in the foreground color. At
 the right, a mark per machine. A limit tile has its label and bold percentage
 at the left and "resets …" at the right; its background is filled to the share
-used, in a 25% green (`ansi2`) tint with a solid 2 pt bottom edge, and a white tick on
+used, in a 25% tint with a solid 2 pt bottom edge, and a foreground tick on
 the bottom edge marks the time passed.
 
-**How it behaves:** reloads every minute while the window is visible. Ahead of
-pace, the fill past the tick takes the blocked color and a bold "lasts …" shows;
-the text stays in the foreground color, as red on the tints is hard to read.
+**How it behaves:** reloads every minute while the window is visible. The fill's
+color is the use projected at the reset, at the average rate so far: green
+(`ansi2`) to 90%, yellow (`ansi3`) to 110%, the blocked color from there. Past
+100% a bold "lasts …" shows. Labels and reset times are muted, the figures in
+the foreground color.
 At 100% the whole tile is the blocked color and says "used up".
 Without data a tile says "no data" with no fill or tick, and spend says "$-.--".
-A machine that is unreachable or has recorded nothing is a chip in the blocked
+A machine that is unreachable or has recorded no spend in 7 days is a chip in the blocked
 color with a hollow square; the others have a green square. When the line does
 not fit, reset times, the 7-day spend and its bars go. Clicking a name
 folds that provider: over 220 ms its tiles slide left behind the name while the
@@ -39,11 +41,12 @@ read from `~/.pi/agent/sessions` (or `PI_CODING_AGENT_DIR` /
 `PI_CODING_AGENT_SESSION_DIR`), incrementally per file, counting `opencode-go`
 turns.
 
-**Watch out:** `cost.total_cost_usd` is a running total per session, so count
+**Watch out:** Pi forks copy entries with their ids, and its summaries name no
+provider: count ids once and follow `model_change`. `cost.total_cost_usd` is a running total per session, so count
 its increases. Limits are per account: take the newest window, never add them.
 Behind a proxy the statusline may have no `rate_limits`. The Go usage endpoint
 needs a non-default User-Agent; Cloudflare answers Python's with 1010. It gives
-no window length, so a month is the calendar month before the reset. An expired
+no window length, so a month starts on the same day of the month before the reset. An expired
 OpenCode window means the fetch is failing: show "no data", not 0%.
 
 **Done when:** a Claude Code or Pi turn raises its provider's "today" within a

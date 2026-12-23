@@ -10,14 +10,17 @@ export function lastSevenDays(now) {
   });
 }
 
+// How long an unreachable machine's OpenCode limits still pass for current.
+const STALE_MS = 10 * 60000;
+
 // Limits are the account's, so machines repeat each other: keep the latest
 // window, and within it the highest use. Spend is each machine's own.
 export function totals(reports, now) {
   // By date, so an old report ages out instead of passing for today's.
   const dates = lastSevenDays(now);
-  const latest = (key) => {
+  const latest = (key, from = reports) => {
     const limits = {};
-    for (const r of reports) {
+    for (const r of from) {
       for (const [name, w] of Object.entries(r[key] ?? {})) {
         const have = limits[name];
         if (!have || w.resets_at > have.resets_at || (w.resets_at === have.resets_at && w.pct > have.pct)) limits[name] = w;
@@ -31,7 +34,7 @@ export function totals(reports, now) {
   };
   const expired = (w) => w.resets_at * 1000 <= now;
   const claude = latest("limits");
-  const opencode = latest("go");
+  const opencode = latest("go", reports.filter((r) => !(now - r.at > STALE_MS)));
   // A Claude window past its reset is empty until a session reports the next.
   for (const [name, w] of Object.entries(claude)) if (expired(w)) claude[name] = { pct: 0, resets_at: null };
   // OpenCode always answers with the current window, so an expired one means
@@ -101,7 +104,10 @@ export function tile(window, limit, now) {
   if (pct >= 100) return { label, state: "out", value: "used up", used, pace, lasts: null, resets };
   // Not rounded up to 100%, which would read as blocked.
   const value = `${Math.min(99, Math.round(pct))}%`;
-  if (pace === null || used <= pace) return { label, state: "ok", value, used, pace, lasts: null, resets };
-  // How long the rest goes at the average rate since the window began.
-  return { label, state: "ahead", value, used, pace, lasts: `lasts ${span(passed * (1 - used) / used)}`, resets };
+  // Use at the reset, if it goes on at the average rate since the window began.
+  const projected = pace === null || used === 0 ? 0 : used / pace;
+  const state = projected >= 1.1 ? "over" : projected > 0.9 ? "close" : "under";
+  // How long the rest goes at that rate, when that is short of the reset.
+  const lasts = projected > 1 ? `lasts ${span(passed * (1 - used) / used)}` : null;
+  return { label, state, value, used, pace, lasts, resets };
 }

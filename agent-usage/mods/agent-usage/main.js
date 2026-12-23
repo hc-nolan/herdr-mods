@@ -31,7 +31,7 @@ export default class AgentUsage extends View {
     this.targets = [];
     this.failed = new Set();
     this.busy = false;
-    this.known = [];
+    this.known = null;
     // Measured widths, zoom included: the providers' part of the line, and
     // each name.
     this.sizes = {};
@@ -44,7 +44,8 @@ export default class AgentUsage extends View {
     cx.spawn((cx) => this.reload(cx));
   }
 
-  // Every registered machine, with or without a space open on it.
+  // Every registered machine, with or without a space open on it. A failed
+  // listing gives the last one, or null before the first.
   async registered() {
     try {
       const out = await hc(["machine", "ls", "--json"]);
@@ -60,7 +61,7 @@ export default class AgentUsage extends View {
     if (this.busy) return;
     this.busy = true;
     const known = await this.registered();
-    const targets = [null, ...this.machines.filter((name) => known.includes(name))];
+    const targets = [null, ...this.machines.filter((name) => !known || known.includes(name))];
     for (const on of this.reports.keys()) {
       if (!targets.includes(on)) this.reports.delete(on);
     }
@@ -68,7 +69,7 @@ export default class AgentUsage extends View {
       try {
         const out = await exec("sh", ["-c", SCRIPT], { on, timeout: 15000 });
         if (out.code !== 0) throw new Error(out.stderr);
-        this.reports.set(on, JSON.parse(out.stdout));
+        this.reports.set(on, { ...JSON.parse(out.stdout), at: Date.now() });
         this.failed.delete(on);
       } catch (error) {
         // Its last report still counts; its mark shows it is old.
@@ -101,7 +102,7 @@ export default class AgentUsage extends View {
 
   machine(on) {
     const report = this.reports.get(on);
-    // Unreachable, or nothing recorded there yet, is not ok.
+    // Unreachable, or no spend recorded there in 7 days, is not ok.
     const ok = !this.failed.has(on) && Boolean(report?.recording || report?.go_recording);
     return { name: report?.host ?? on ?? "this computer", ok };
   }
@@ -125,35 +126,36 @@ export default class AgentUsage extends View {
     const across = (texts) => texts.reduce((sum, text) => sum + text.length * CELL + GAP, 2 * PAD - GAP);
     for (const group of groups) {
       const [today, week] = amounts(group.spend);
-      group.needs = across([`today ${today}`, `7d ${week}`]) + GAP + 34 + group.tiles.reduce((sum, x) =>
-        sum + across([`${x.label} ${x.value}`, x.lasts, x.resets].filter(Boolean)), 0);
+      const wants = (texts) => group.tiles.reduce((sum, x) => sum + across([`${x.label} ${x.value}`, ...texts(x)].filter(Boolean)), 0);
+      group.full = across([`today ${today}`, `7d ${week}`]) + GAP + 34 + wants((x) => [x.lasts, x.resets]);
+      group.least = across([`today ${today}`]) + wants((x) => [x.lasts]);
     }
     // The open providers share the room the names leave.
     const shown = groups.filter(({ id }) => !folded[id]);
-    const needed = shown.reduce((sum, { needs }) => sum + needs, 0);
+    const total = (key) => shown.reduce((sum, group) => sum + group[key], 0);
     const size = (name) => (this.sizes[name] ?? 0) / (settings()?.zoom || 1);
     const room = Math.max(0, groups.reduce((left, { id }) => left - size(id), size("line")));
-    for (const { id, needs } of shown) this.open[id] = Math.floor(room * needs / needed);
     // Reset times and the 7 days go when the line would not fit with them.
-    const narrow = needed > room;
+    const narrow = total("full") > room;
+    const share = narrow ? "least" : "full";
+    for (const group of shown) this.open[group.id] = Math.floor(room * group[share] / total(share));
 
     const strong = (text, color) => div().font_bold().text_color(color).child(text);
     const cell = () => h_flex().h_full().flex_none().px(PAD).gap(GAP).items_center().whitespace_nowrap();
 
     const limit = (x) => {
       const out = x.state === "out";
-      const ahead = x.state === "ahead";
+      const color = { under: t.ansi2, close: t.ansi3, over: t.blocked }[x.state];
       const percent = (n) => `${(n * 100).toFixed(2)}%`;
-      // The use between two points, tinted, with a solid edge along the bottom.
-      const used = (from, to, color) => div().absolute().left(percent(from)).w(percent(to - from)).top(0).bottom(0)
+      // The use, tinted, with a solid edge along the bottom.
+      const fill = () => div().absolute().left(0).w(percent(x.used)).top(0).bottom(0)
         .child(div().absolute().size_full().bg(color).opacity(0.25))
         .child(div().absolute().left(0).bottom(0).w_full().h(2).bg(color));
       const label = out ? t.foreground : t.muted;
       const value = x.state === "none" ? t.muted : t.foreground;
       return div().relative().h_full().flex_grow(1).flex_shrink_0().overflow_hidden().border_l(1).border_color(t.border)
         .when(out, (el) => el.bg(t.blocked))
-        .when(!out && x.used > 0, (el) => el.child(used(0, ahead ? x.pace : x.used, t.ansi2)))
-        .when(ahead, (el) => el.child(used(x.pace, x.used, t.blocked)))
+        .when(!out && x.used > 0, (el) => el.child(fill()))
         .child(cell().w_full().relative().justify_between().text_color(label)
           .child(h_flex().gap(CELL).child(x.label).child(strong(x.value, value)))
           .when(x.lasts !== null, (el) => el.child(strong(x.lasts, t.foreground)))
@@ -180,7 +182,8 @@ export default class AgentUsage extends View {
 
     const chip = (id) => {
       const label = `${folded[id] ? "Show" : "Hide"} ${id} usage`;
-      return this.measured(cell(), id).when(id !== groups[0].id, (el) => el.border_l(1).border_color(t.border)).bg(BRANDS[id].fill).cursor_pointer().tooltip(label).accessibility_label(label)
+      return this.measured(cell(), id).when(id !== groups[0].id, (el) => el.border_l(1).border_color(t.border))
+        .bg(BRANDS[id].fill).cursor_pointer().tooltip(label).accessibility_label(label)
         .on_click((_event, cx) => this.toggle(id, cx)).child(strong(id, BRANDS[id].ink));
     };
     // A folding provider's tiles keep their width and slide left behind its

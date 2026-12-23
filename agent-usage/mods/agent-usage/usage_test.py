@@ -99,7 +99,7 @@ def test_resuming_an_old_session_counts_only_the_increase(state):
     usage.record(status(10.0), TODAY - timedelta(days=9))
     path = usage.state_dir() / "sessions/s1.json"
     os.utime(path, (0, 0))
-    assert report()["recording"] and not report()["days"]
+    assert (report()["recording"], report()["days"]) == (False, {})
     usage.record(status(12.0), TODAY)
     assert report()["days"] == {"2026-03-10": 2.0}
 
@@ -171,8 +171,68 @@ def test_go_parse_keeps_good_meters_when_one_reset_is_bad():
     assert sorted(limits) == ["monthly", "weekly"]
 
 
-def _pi_message(total, provider="opencode-go", timestamp="2026-03-10T12:00:00"):
-    return {"type": "message", "timestamp": timestamp, "message": {
+def test_a_failing_go_fetch_keeps_the_limits_only_briefly(state, monkeypatch):
+    def urlopen(*_args, **_kwargs):
+        raise OSError("down")
+
+    monkeypatch.setenv("OPENCODE_API_KEY", "test-key")
+    monkeypatch.setattr(usage.urllib.request, "urlopen", urlopen)
+    limits = {"rolling": {"pct": 30, "resets_at": 200}}
+    path = usage.pi_state_dir() / "go.json"
+    usage.save(path, {"at": usage.time.time() - 300, "limits": limits})
+    assert usage.go_limits() == limits
+    usage.save(path, {"at": usage.time.time() - 700, "limits": limits})
+    assert not usage.go_limits()
+
+
+def test_cached_go_limits_go_with_the_key(state, monkeypatch):
+    monkeypatch.setenv("HOME", str(state))
+    limits = {"rolling": {"pct": 30, "resets_at": 200}}
+    usage.save(usage.pi_state_dir() / "go.json", {"at": usage.time.time(), "limits": limits})
+    assert not usage.go_limits()
+
+
+def _write_session(name, *entries):
+    sessions = Path(os.environ["PI_CODING_AGENT_SESSION_DIR"])
+    sessions.mkdir(exist_ok=True)
+    with (sessions / name).open("a", encoding="utf-8") as handle:
+        handle.writelines(json.dumps(entry) + "\n" for entry in entries)
+
+
+def test_entries_copied_into_a_fork_count_once(state):
+    first = _pi_message(1.0, entry_id="a")
+    _write_session("parent.jsonl", first)
+    assert usage.pi_spend(TODAY) == {"2026-03-10": 1.0}
+    _write_session("fork.jsonl", first, _pi_message(2.0, entry_id="b"))
+    assert usage.pi_spend(TODAY) == {"2026-03-10": 3.0}
+    assert usage.pi_spend(TODAY) == {"2026-03-10": 3.0}
+
+
+def test_a_summary_belongs_to_the_provider_switched_to(state):
+    def switch(provider):
+        return {"type": "model_change", "provider": provider, "modelId": "x"}
+
+    def summary(entry_id, total, kind="compaction"):
+        return {"type": kind, "id": entry_id, "timestamp": "2026-03-10T12:00:00",
+                "usage": {"cost": {"total": total}}}
+
+    _write_session("s.jsonl", _pi_message(9.0, provider="anthropic"),
+                   switch("opencode-go"), summary("a", 4.0))
+    assert usage.pi_spend(TODAY) == {"2026-03-10": 4.0}
+    # The switch is remembered between reads.
+    _write_session("s.jsonl", summary("b", 1.0, "branch_summary"),
+                   switch("anthropic"), summary("c", 8.0))
+    assert usage.pi_spend(TODAY) == {"2026-03-10": 5.0}
+
+
+def test_sessions_without_counted_spend_are_not_recording(state):
+    _write_session("s.jsonl", _pi_message(9.0, provider="anthropic"))
+    assert report()["go_recording"] is False
+
+
+def _pi_message(total, provider="opencode-go", timestamp="2026-03-10T12:00:00", entry_id=None):
+    entry_id = entry_id or f"{provider}-{total}"
+    return {"type": "message", "id": entry_id, "timestamp": timestamp, "message": {
         "role": "assistant", "provider": provider, "model": "x", "content": [],
         "usage": {"cost": {"total": total}},
     }}
@@ -188,10 +248,10 @@ def test_pi_spend_reads_new_lines_once_and_skips_other_providers(state):
         _pi_message(9.0, provider="qwen4-desk"),
         {"type": "message", "timestamp": "2026-03-10T12:00:00", "message": "oops"},
     )) + "\n")
-    assert usage.pi_spend(TODAY) == ({day: 2.0}, True)
+    assert usage.pi_spend(TODAY) == {day: 2.0}
     with path.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(_pi_message(1.0)) + "\n")
-    assert usage.pi_spend(TODAY) == ({day: 3.0}, True)
+    assert usage.pi_spend(TODAY) == {day: 3.0}
 
 
 def test_report_keeps_pi_spend_apart_from_claude(state):

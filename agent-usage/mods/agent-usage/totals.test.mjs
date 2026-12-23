@@ -52,14 +52,29 @@ test("a tile on pace, ahead of it, used up, untouched and without data", () => {
     const { state, value, lasts, resets } = tile(w, { pct, resets_at: left }, 0);
     return [state, value, lasts, resets];
   };
-  assert.deepEqual(at(week, 55, 2 * DAY + 4 * HOUR), ["ok", "55%", null, "resets 2d 4h"]);
-  assert.deepEqual(at(week, 55, 4 * DAY + HOUR), ["ahead", "55%", "lasts 2d 10h", "resets 4d 1h"]);
+  assert.deepEqual(at(week, 55, 2 * DAY + 4 * HOUR), ["under", "55%", null, "resets 2d 4h"]);
+  assert.deepEqual(at(week, 55, 4 * DAY + HOUR), ["over", "55%", "lasts 2d 10h", "resets 4d 1h"]);
   assert.deepEqual(at(fiveHour, 100, 72 * 60), ["out", "used up", null, "resets 1h 12m"]);
-  assert.deepEqual(at(fiveHour, 0, 143 * 60), ["ok", "0%", null, "resets 2h 23m"]);
+  assert.deepEqual(at(fiveHour, 0, 143 * 60), ["under", "0%", null, "resets 2h 23m"]);
   assert.equal(at(fiveHour, 99.7, 60)[1], "99%");
   const none = tile(week, undefined, 0);
   assert.deepEqual([none.state, none.value, none.pace], ["none", "no data", null]);
   assert.deepEqual([tile(fiveHour, { pct: 0, resets_at: null }, 0).pace, tile(fiveHour, { pct: 0, resets_at: HOUR }, 0).pace], [null, 0.8]);
+});
+
+test("the color follows the use projected at the reset", () => {
+  // Half of the 5 hours has passed, so use doubles by the reset.
+  const at = (pct) => { const { state, lasts } = tile(fiveHour, { pct, resets_at: 2.5 * HOUR }, 0); return [state, lasts !== null]; };
+  assert.deepEqual([45, 46, 50, 54, 55, 99].map(at),
+    [["under", false], ["close", false], ["close", false], ["close", true], ["over", true], ["over", true]]);
+  assert.equal(tile(fiveHour, { pct: 0, resets_at: 5 * HOUR }, 0).state, "under");
+});
+
+test("an unreachable machine's OpenCode limits go stale, its spend does not", () => {
+  const r = { ...report(0, 5), at: NOON, go: { rolling: { pct: 5, resets_at: 2e9 } } };
+  assert.equal(totals([r], NOON + 5 * 60000).opencode.limits.rolling.pct, 5);
+  const later = totals([r], NOON + 11 * 60000);
+  assert.deepEqual([later.opencode.limits, later.claude.spend.today], [{}, 5]);
 });
 
 test("a monthly window is the calendar month before its reset", () => {

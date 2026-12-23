@@ -94,17 +94,12 @@ export default class SheetSide extends View {
     if (this.spaces.activeAt >= 0) this.scroll.scroll_to_item(this.spaces.activeAt);
   }
 
-  cancelSpaceDrag(cx) {
-    if (this.spaces.pressed === null) return;
-    this.spaces.pressed = this.spaces.over = null;
-    cx.notify();
-  }
-
   spaceList(t, narrow, mac, width) {
     const searchRow = mac && !narrow && !window()?.fullscreen;
     const allSpaces = spaces();
     const spaceRows = this.spaces.rows(t, narrow, allSpaces);
-    const active = allSpaces.find(s => s.active)?.id;
+    const space = allSpaces.find(s => s.active);
+    const active = space?.tabs?.find(c => c.active)?.id ?? space?.id;
     if (active !== this.revealed || this.spaces.activeAt !== this.revealedAt || this.narrow !== narrow) {
       this.revealed = active;
       this.revealedAt = this.spaces.activeAt;
@@ -112,11 +107,8 @@ export default class SheetSide extends View {
       this.revealSpace();
     }
     return v_flex().size_full().min_h(0).text_size(13)
-      .on_window_mouse_move((e, cx) => {
-        if (e.pressed_button !== "left") this.cancelSpaceDrag(cx);
-      })
       .when(searchRow, el => el.child(h_flex().flex_none().px(8).child(this.search(t, mac, width))))
-      .child(this.heading(t, narrow ? "" : "Spaces").mt(1).mx(narrow ? 0 : 8)
+      .child(this.heading(t, narrow ? "" : "Folders").mt(1).mx(narrow ? 0 : 8)
         .when(narrow, el => el.justify_center().px(0))
         .child(this.button(t, "sheet-new-space", "plus", "New space", () => run("space.new"))))
       .child(v_flex().id("sheet-spaces").flex_1().min_h(0).px(narrow ? 0 : 8)
@@ -126,7 +118,6 @@ export default class SheetSide extends View {
           this.revealSpace();
           cx.notify();
         })
-        .on_mouse_up("left", (_e, cx) => this.cancelSpaceDrag(cx))
         .children(spaceRows));
   }
 

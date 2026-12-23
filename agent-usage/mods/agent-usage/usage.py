@@ -367,14 +367,14 @@ def report(today=None, headroom=headroom_limits, go=go_limits):
         for day, usd in load(path).get("days", {}).items():
             if week_start <= day <= today.isoformat():
                 spent[day] = spent.get(day, 0) + usd
-    pi_days, pi_recording = pi_spend(today)
-    for day, usd in pi_days.items():
-        spent[day] = spent.get(day, 0) + usd
+    go_days, go_recording = pi_spend(today)
     return {
         "host": socket.gethostname(),
-        "recording": bool(sessions) or pi_recording,
+        "recording": bool(sessions),
         "days": spent,
         "limits": merge(load(root / "limits.json"), headroom()),
+        "go_recording": go_recording,
+        "go_days": go_days,
         "go": go(),
     }
 

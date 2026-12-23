@@ -5,22 +5,23 @@ A 32 pt line along the bottom of the window showing Claude Code's and Pi's
 
 ![agent-usage](preview.png)
 
-**What you see:** left to right, on the chrome color with a top border, 12 pt
-muted text: a bold "Claude" on a background chip with the 5h (5 segments) and
-week (7 segments) meters; a bold "OpenCode" on its own chip with the
-OpenCode Go 5h (5), week (7) and month (4) meters; each meter but the monthly
-one has a white pace line, and each has a bold percentage and the time until
-reset; at the right a mark per machine, "today $…", and "7 days" with a bar per
-day (today in the foreground color) before the total. Both provider groups
-stay visible, saying "no limit data" when their source is missing.
+**What you see:** full-height tiles edge to edge on the chrome color, split by
+1 pt borders, in 10 pt monospace. For each provider: a name chip ("claude" on
+the selection color, "opencode" inverted), a tile per limit (Claude 5h and week;
+OpenCode 5h, week and month) that grow to fill the line, then "today $…",
+"7d $…" and seven bars over a dotted grid, today's in the foreground color. At
+the right, a mark per machine. A limit tile has its label and bold percentage
+at the left and "resets …" at the right; its background is filled to the share
+used, in a 25% accent tint with a solid 2 pt bottom edge, and a white tick on
+the bottom edge marks the time passed.
 
-**How it behaves:** reloads every minute while the window is visible. A meter
-and its number are accent colored, the working color when use is ahead of the
-pace line, the blocked color from 80%. A window past its reset reads 0% with no
-line; the monthly meter has no pace line. A machine that is unreachable or has
-recorded nothing gets a ring in the blocked color instead of a dot. With
-nothing recorded anywhere, "no spend data" stands for the costs. Nothing is
-clickable.
+**How it behaves:** reloads every minute while the window is visible. Ahead of
+pace, the fill past the tick, the percentage and a bold "lasts …" take the
+working color. At 100% the whole tile is the blocked color and says "used up".
+Without data a tile says "no data" with no fill or tick, and spend says "$-.--".
+A machine that is unreachable or has recorded nothing is a chip in the blocked
+color with a hollow square; the others have a green square. When the line does
+not fit, reset times, the 7-day spend and its bars go. Nothing is clickable.
 
 **Built from:** one `block` in the layout (32 pt, matching `sidebar-footer`
 so the top borders line up). `main.js` runs `usage.py report` here and, with
@@ -37,8 +38,10 @@ turns.
 **Watch out:** `cost.total_cost_usd` is a running total per session, so count
 its increases. Limits are per account: take the newest window, never add them.
 Behind a proxy the statusline may have no `rate_limits`. The Go usage endpoint
-needs a non-default User-Agent; Cloudflare answers Python's with 1010.
+needs a non-default User-Agent; Cloudflare answers Python's with 1010. It gives
+no window length, so a month is the calendar month before the reset. An expired
+OpenCode window means the fetch is failing: show "no data", not 0%.
 
-**Done when:** a Claude Code or Pi turn raises "today" within a minute; both
-Claude and OpenCode groups are always on the line; turning a configured
+**Done when:** a Claude Code or Pi turn raises its provider's "today" within a
+minute; both providers' tiles are always on the line; turning a configured
 machine off names it in the line without losing the others.

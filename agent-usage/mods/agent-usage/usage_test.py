@@ -194,12 +194,13 @@ def test_pi_spend_reads_new_lines_once_and_skips_other_providers(state):
     assert usage.pi_spend(TODAY) == ({day: 3.0}, True)
 
 
-def test_report_adds_pi_spend_and_go_limits(state):
+def test_report_keeps_pi_spend_apart_from_claude(state):
     sessions = Path(os.environ["PI_CODING_AGENT_SESSION_DIR"])
     sessions.mkdir()
     (sessions / "s.jsonl").write_text(json.dumps(_pi_message(1.5)) + "\n")
     day = usage.local_day("2026-03-10T12:00:00")
     limits = {"rolling": {"pct": 30, "resets_at": 200}}
     result = report(go=limits)
-    assert result["days"][day] == 1.5
+    assert (result["days"], result["recording"]) == ({}, False)
+    assert (result["go_days"], result["go_recording"]) == ({day: 1.5}, True)
     assert result["go"] == limits

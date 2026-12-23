@@ -1,9 +1,11 @@
 # agent-usage
 
-A status line along the bottom: how much of Claude's 5-hour and weekly limits
-you have used, when each resets, how much of your OpenCode Go subscription's
-5-hour, weekly and monthly limits Pi has used, and what Claude Code and Pi have
-cost today and over the last 7 days, added up over your machines.
+A status line along the bottom, with a tile per limit: Claude's 5-hour and
+weekly ones, and the 5-hour, weekly and monthly ones of the OpenCode Go
+subscription Pi uses. Each shows how much is used, how much time has passed,
+when it resets, and how long the rest will last if you are going too fast. After
+each provider's tiles comes what it cost today and over the last 7 days, added
+up over your machines.
 
 ![agent-usage](preview.png)
 
@@ -64,22 +66,31 @@ always counted, so the same list works on each of them.
 - Counting starts when you add the Claude statusline. A session already running
   then has its whole cost counted on that day. Pi spend counts the sessions
   already on disk. Deleting a Pi session file removes its spend from the week.
-- Each machine has a mark: a dot when its spend is coming in, a red ring when
-  it cannot be reached or has recorded nothing yet. The last figures of an
-  unreachable one stay in the total, under the days they were spent, until the
-  app restarts.
+- Each machine has a mark: a green square when its spend is coming in, a red
+  chip when it cannot be reached or has recorded nothing yet. The last figures
+  of an unreachable one stay in the total, under the days they were spent, until
+  the app restarts.
 
-## Reading the meters
+## Reading a tile
 
-The 5-hour meter has a segment per hour, the weekly one a segment per day, and
-the OpenCode monthly one a segment per week. The white line is how much of the
-window has passed; it is left off the monthly meter because the endpoint does
-not give the window's length. A meter turns amber when use is ahead of that
-line, and red from 80%.
+The filled part is what you have used. The white tick is how much of the
+window's time has passed.
 
-Both Claude and OpenCode groups are always on the line, on separate rounded
-background chips. When a provider has no limit data yet or is unreachable, its
-group says `no limit data` instead of vanishing.
+- **On pace:** the fill is blue and ends before the tick.
+- **Ahead of pace:** use past the tick turns yellow, and "lasts" is how long the
+  rest will go at the average rate since the window began.
+- **Used up:** the whole tile is red, only when you are blocked.
+- **Untouched:** 0%, empty, with the tick still showing time passed. A Claude
+  window past its reset also reads 0%, without a tick or reset time until a
+  session reports the next one.
+- **No data:** no fill and no tick, so a failed fetch never looks like 0%.
+  Spend that was never recorded reads `$-.--`.
+
+The monthly window is taken to start on the same day of the month before its
+reset, since the endpoint does not give its length.
+
+When the window is too narrow for everything, reset times and the 7-day spend
+drop out. "lasts" stays.
 
 The books are in `~/.local/state/agent-usage/claude/` and
 `~/.local/state/agent-usage/pi/` (under `$XDG_STATE_HOME` if set). If you set

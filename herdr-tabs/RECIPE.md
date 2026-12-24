@@ -68,7 +68,7 @@ a 14px icon and a label; the open one has the `selected` background.
 - Shipped mods used: `new-menu`, `menu`, `sheet-tabs` (the hidden-tab list).
 - Art: its own `foot-left.svg` and `foot-right.svg`; icons from the shipped
   `workspace-chrome`, `pane`, `tabs`, `files` and `changes` mods, and from
-  `onedev-pulls` and `onedev-builds` for their buttons.
+  `pulls` and `builds` for their buttons.
 - Derived from Herdr's `sheet-tabs` (Apache-2.0). Runs no programs, uses no
   network.
 

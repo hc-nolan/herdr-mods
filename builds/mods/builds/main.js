@@ -1,28 +1,28 @@
-// Pull requests from OneDev and GitHub for Herdr.
+// Build status from OneDev, GitHub Actions and Forgejo Actions for Herdr.
 //
-// OneDev: reads the access token from the same ~/.config/tod/config the `tod` CLI uses.
-// GitHub: asks the `gh` CLI, so it uses whichever account `gh auth login` signed in.
-// Lists pulls in your own repositories, and any that involve you or want your review.
+// A forge shows up when it is set up: OneDev from the `tod` CLI's config, GitHub from
+// a signed-in `gh`, Forgejo from a login the `tea` CLI saved. GitHub and Forgejo list
+// the runs of your most recently updated repositories.
 //
-// Pass props { api: "https://onedev.example/~api", web: "https://onedev.example",
-// configPath: "..." } to point OneDev elsewhere, or { sources: ["github"] } to show one.
+// Props: { sources: ["github"] } to show only some forges; api, web and configPath to
+// point OneDev elsewhere; github: { repos: ["owner/name"] };
+// forgejo: { login, configPath, repos }.
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { theme, checking, exec, home, readTextFile, window, props, settings } from "herdr";
-import { parsePulls, pullsArgs } from "./github.js";
+import { onedev } from "./onedev.js";
+import { github } from "./github.js";
+import { forgejo } from "./forgejo.js";
 
 const LIMIT = 100;
 
-const SOURCES = [
-  ["onedev", "OneDev"],
-  ["github", "GitHub"],
-];
-
-const STATUSES = [
-  ["open", "Open"],
-  ["merged", "Merged"],
-  ["discarded", "Closed"],
+const FILTERS = [
+  ["all", "All"],
+  ["running", "Running"],
+  ["failed", "Failed"],
+  ["successful", "Passed"],
+  ["cancelled", "Cancelled"],
 ];
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -55,65 +55,76 @@ function ago(iso) {
   return `${MONTHS[d.getMonth()]} ${d.getDate()}${year}`;
 }
 
+function durationText(ms) {
+  if (!Number.isFinite(ms) || ms < 0) return "";
+  const sec = Math.floor(ms / 1000);
+  if (sec < 60) return `${sec}s`;
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  if (m < 60) return s ? `${m}m ${s}s` : `${m}m`;
+  const h = Math.floor(m / 60);
+  const mm = m % 60;
+  if (h < 24) return mm ? `${h}h ${mm}m` : `${h}h`;
+  const d = Math.floor(h / 24);
+  const hh = h % 24;
+  return hh ? `${d}d ${hh}h` : `${d}d`;
+}
+
 function statusLabel(status) {
-  if (status === "OPEN") return "Open";
-  if (status === "MERGED") return "Merged";
-  if (status === "DISCARDED") return "Closed";
-  return String(status || "").toLowerCase();
+  if (status === "RUNNING") return "Running";
+  if (status === "WAITING") return "Waiting";
+  if (status === "PENDING") return "Pending";
+  if (status === "SUCCESSFUL") return "Passed";
+  if (status === "FAILED") return "Failed";
+  if (status === "CANCELLED") return "Cancelled";
+  if (status === "TIMED_OUT") return "Timed out";
+  const s = String(status || "").toLowerCase().replace(/_/g, " ");
+  return s ? s[0].toUpperCase() + s.slice(1) : "";
 }
 
 function statusColor(status, t) {
-  if (status === "OPEN") return t.accent;
-  if (status === "MERGED") return t.done;
-  if (status === "DISCARDED") return t.blocked;
+  if (status === "RUNNING") return t.working;
+  if (status === "WAITING") return t.muted;
+  if (status === "SUCCESSFUL") return t.done;
+  if (status === "FAILED" || status === "TIMED_OUT") return t.blocked;
+  if (status === "CANCELLED") return t.dim;
   return t.muted;
 }
 
-function sourceLabel(source) {
-  return SOURCES.find(([v]) => v === source)?.[1] ?? source;
+function filterLabel(value) {
+  return FILTERS.find(([v]) => v === value)?.[1] ?? value;
 }
 
-function activityDate(pr) {
-  return pr.lastActivity?.date || pr.closeDate || pr.submitDate;
+function isActive(status) {
+  return status === "RUNNING" || status === "WAITING" || status === "PENDING";
 }
 
-function encodeQuery(params) {
-  return params
-    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
-    .join("&");
-}
-
-export default class Pulls extends View {
+export default class Builds extends View {
   init(_props, cx) {
     const p = props() || {};
-    this.apiBase = p.api ? String(p.api).replace(/\/+$/, "") : null;
-    this.webBase = String(p.web || "").replace(/\/+$/, "");
-    this.webBaseGiven = !!p.web;
-    this.configPath = String(p.configPath || `${home()}/.config/tod/config`);
     this.bare = !!p.bare;
-    this.token = null;
     this.width = null;
 
-    this.status = STATUSES.some(([v]) => v === p.status) ? p.status : "open";
+    this.status = FILTERS.some(([v]) => v === p.status) ? p.status : "all";
     this.search = "";
     this.projectFilter = p.project ? String(p.project) : null;
     this.openPanel = null;
 
-    const wanted = SOURCES.map(([v]) => v).filter((v) => !Array.isArray(p.sources) || p.sources.includes(v));
-    this.sources = wanted.length ? wanted : SOURCES.map(([v]) => v);
+    const io = { exec, readTextFile, home, fetch: (url, init) => fetch(url, init) };
+    const all = [onedev(io, p), github(io, p.github), forgejo(io, p.forgejo)];
+    const wanted = all.filter((x) => !Array.isArray(p.sources) || p.sources.includes(x.id));
+    this.providers = wanted.length ? wanted : all;
+    this.sources = [];
+    this.detected = false;
     this.sourceFilter = null;
-    // Each source loads and fails on its own, so one being down never hides the other.
+    // Each source loads and fails on its own, so one being down never hides the others.
     this.loads = {};
     this.seqs = {};
-    this.resetLoads();
-    this.allPulls = [];
-    this.pulls = [];
+    this.allBuilds = [];
+    this.builds = [];
     this.updatedAt = null;
-    this.metaSeq = 0;
-    this.projects = new Map();
-    this.users = new Map();
 
-    this.searchInput = InputState.new({ placeholder: "Search pulls, branches, projects" });
+    this.searchInput = InputState.new({ placeholder: "Search builds, jobs, branches, commits" });
     this.searchInput.on("change", (_e, cx) => {
       this.search = this.searchInput.value();
       this.applyFilter();
@@ -127,120 +138,59 @@ export default class Pulls extends View {
 
     if (checking()) return;
 
-    cx.timer.every(15000, (cx) => {
+    let ticks = 0;
+    cx.timer.every(10000, (cx) => {
       if (window()?.visible === false) return;
-      this.refresh("onedev", cx);
-    });
-    // GitHub counts requests against an hourly limit, so it is asked less often.
-    cx.timer.every(60000, (cx) => {
-      if (window()?.visible === false) return;
-      this.refresh("github", cx);
-    });
-    this.refreshAll(cx);
-  }
-
-  resetLoads() {
-    for (const source of this.sources) {
-      this.seqs[source] = (this.seqs[source] ?? 0) + 1;
-      this.loads[source] = { pulls: [], loading: true, error: null, capped: false };
-    }
-  }
-
-  async readConfig() {
-    if (this.token) return;
-    const text = await readTextFile(this.configPath);
-    if (!text || !text.trim()) {
-      throw new Error(`No OneDev config at ${this.configPath}`);
-    }
-    const token = /^access-token=(.+)$/m.exec(text)?.[1]?.trim();
-    if (!token) throw new Error(`No access-token in ${this.configPath}`);
-    const server = /^server-url=(.+)$/m.exec(text)?.[1]?.trim();
-    const serverBase = (server || this.webBase).replace(/\/+$/, "");
-    if (!serverBase) throw new Error(`No server-url in ${this.configPath}`);
-    if (!this.webBaseGiven) this.webBase = serverBase;
-    if (!this.apiBase) this.apiBase = `${serverBase}/~api`;
-    this.token = token;
-  }
-
-  async api(path, params) {
-    await this.readConfig();
-    const qs = params?.length ? `?${encodeQuery(params)}` : "";
-    const res = await fetch(`${this.apiBase}${path}${qs}`, {
-      headers: {
-        Authorization: `Bearer ${this.token}`,
-        Accept: "application/json",
-      },
-    });
-    if (!res.ok) {
-      if (res.status === 401) this.token = null;
-      let detail = "";
-      try {
-        const text = await res.text();
-        try {
-          const parsed = JSON.parse(text);
-          const d = parsed?.message || parsed?.detail || parsed;
-          detail = typeof d === "string" ? d : JSON.stringify(d);
-        } catch {
-          detail = text;
-        }
-      } catch {
-        detail = "";
+      ticks += 1;
+      // A forge signed into since the panel opened shows up within a minute.
+      if ((ticks * 10000) % 60000 === 0) cx.spawn((cx) => this.detect(cx));
+      for (const source of this.sources) {
+        if ((ticks * 10000) % this.provider(source).interval === 0) this.refresh(source, cx);
       }
-      throw new Error(`${res.status}${detail ? ` ${String(detail).replace(/\s+/g, " ").slice(0, 200)}` : ""}`);
-    }
-    return res.json();
+    });
+    cx.spawn((cx) => this.detect(cx));
   }
 
-  async loadMeta(cx) {
-    const seq = ++this.metaSeq;
-    const [projectsRes, usersRes] = await Promise.allSettled([
-      this.api("/projects", [["offset", 0], ["count", 500]]),
-      this.api("/users", [["offset", 0], ["count", 200]]),
-    ]);
-    if (seq !== this.metaSeq) return;
-    let changed = false;
-    if (projectsRes.status === "fulfilled") {
-      this.projects = new Map((Array.isArray(projectsRes.value) ? projectsRes.value : []).map((p) => [p.id, p]));
-      changed = true;
+  /** Which forges are set up. One that appears is loaded; one that goes away is dropped. */
+  async detect(cx) {
+    const up = await Promise.all(this.providers.map((p) => p.available().catch(() => false)));
+    const sources = this.providers.filter((_, i) => up[i]).map((p) => p.id);
+    const added = sources.filter((s) => !this.sources.includes(s));
+    const changed = added.length > 0 || sources.length !== this.sources.length;
+    if (!changed && this.detected) return;
+    for (const s of added) {
+      this.seqs[s] = (this.seqs[s] ?? 0) + 1;
+      this.loads[s] = { builds: [], loading: true, error: null, capped: false };
     }
-    if (usersRes.status === "fulfilled") {
-      this.users = new Map((Array.isArray(usersRes.value) ? usersRes.value : []).map((u) => [u.id, u]));
-      changed = true;
-    }
-    if (changed) {
-      this.applyFilter();
-      cx.notify();
-    }
+    this.sources = sources;
+    if (!sources.includes(this.sourceFilter) || sources.length < 2) this.sourceFilter = null;
+    this.detected = true;
+    this.collect();
+    cx.notify();
+    for (const s of added) this.refresh(s, cx);
   }
 
-  async fetchPulls(source) {
-    if (source === "github") {
-      const { status } = this;
-      let result;
-      try {
-        result = await exec("gh", pullsArgs(status, LIMIT), { timeout: 20000 });
-      } catch (e) {
-        throw new Error(`Couldn't run gh: ${String(e?.message || e)}`);
-      }
-      const found = parsePulls(result, status, LIMIT);
-      if (found.failed) throw new Error(found.error);
-      return found;
-    }
-    const data = await this.api("/pulls", [
-      ["query", this.status],
-      ["offset", 0],
-      ["count", LIMIT],
-    ]);
-    const pulls = (Array.isArray(data) ? data : []).map((pr) => ({ ...pr, source: "onedev" }));
-    return { pulls, capped: pulls.length >= LIMIT, error: null };
+  provider(source) {
+    return this.providers.find((p) => p.id === source);
+  }
+
+  sortBuilds(list) {
+    return [...list].sort((a, b) => {
+      const ar = isActive(a.status) ? 0 : 1;
+      const br = isActive(b.status) ? 0 : 1;
+      if (ar !== br) return ar - br;
+      const at = Date.parse(a.submitDate || "") || 0;
+      const bt = Date.parse(b.submitDate || "") || 0;
+      return bt - at;
+    });
   }
 
   async reload(source, cx) {
     const seq = ++this.seqs[source];
     let next;
     try {
-      const { pulls, capped, error } = await this.fetchPulls(source);
-      next = { pulls, capped, error, loading: false };
+      const { builds, capped, error } = await this.provider(source).list(this.status, LIMIT);
+      next = { builds, capped, error, loading: false };
     } catch (e) {
       next = { ...this.loads[source], error: String(e?.message || e), loading: false };
     }
@@ -251,48 +201,62 @@ export default class Pulls extends View {
     cx.notify();
   }
 
-  /** One list out of every source, latest activity first. */
+  /** One list out of every source, running first, then newest. */
   collect() {
-    const time = (pr) => new Date(activityDate(pr) ?? 0).getTime() || 0;
-    this.allPulls = this.sources.flatMap((s) => this.loads[s].pulls).sort((a, b) => time(b) - time(a));
+    this.allBuilds = this.sortBuilds(this.sources.flatMap((s) => this.loads[s].builds));
     const settled = this.sources.every((s) => !this.loads[s].loading && !this.loads[s].error);
-    if (settled && this.projectFilter && !this.allPulls.some((pr) => this.pullPath(pr) === this.projectFilter)) {
+    if (settled && this.projectFilter && !this.allBuilds.some((b) => b.path === this.projectFilter)) {
       this.projectFilter = null;
     }
     this.applyFilter();
   }
 
   refresh(source, cx) {
-    if (!this.sources.includes(source)) return;
-    cx.spawn(async (cx) => {
-      if (source === "onedev") await this.loadMeta(cx);
-      await this.reload(source, cx);
-    });
+    cx.spawn((cx) => this.reload(source, cx));
   }
 
   refreshAll(cx) {
     for (const source of this.sources) this.refresh(source, cx);
+    cx.spawn((cx) => this.detect(cx));
+  }
+
+  sourceLabel(source) {
+    return this.provider(source)?.label ?? source;
+  }
+
+  shownSources() {
+    return this.sources.filter((s) => !this.sourceFilter || s === this.sourceFilter);
+  }
+
+  setSource(value, cx) {
+    this.sourceFilter = value;
+    this.projectFilter = null;
+    this.openPanel = null;
+    this.applyFilter();
+    cx.notify();
   }
 
   applyFilter() {
     const terms = this.search.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const project = this.projectFilter;
-    this.pulls = this.allPulls.filter((pr) => {
-      const path = this.pullPath(pr);
-      if (this.sourceFilter && pr.source !== this.sourceFilter) return false;
+    this.builds = this.allBuilds.filter((b) => {
+      const { path } = b;
+      if (this.sourceFilter && b.source !== this.sourceFilter) return false;
       if (project && path !== project) return false;
       if (!terms.length) return true;
       const haystack = [
         path,
-        `#${pr.number}`,
-        String(pr.number),
-        pr.title,
-        pr.sourceBranch,
-        pr.targetBranch,
-        this.sourcePath(pr),
-        this.pullAuthor(pr),
-        statusLabel(pr.status),
-        sourceLabel(pr.source),
+        `#${b.number}`,
+        String(b.number),
+        b.jobName,
+        b.refName,
+        this.refLabel(b.refName),
+        b.commitHash,
+        b.status,
+        statusLabel(b.status),
+        b.author,
+        this.sourceLabel(b.source),
+        b.submitReason,
       ]
         .join(" ")
         .toLowerCase();
@@ -305,80 +269,78 @@ export default class Pulls extends View {
     this.status = value;
     this.projectFilter = null;
     this.openPanel = null;
-    this.allPulls = [];
-    this.pulls = [];
-    this.resetLoads();
+    this.allBuilds = [];
+    this.builds = [];
+    for (const source of this.sources) {
+      this.seqs[source] += 1;
+      this.loads[source] = { builds: [], loading: true, error: null, capped: false };
+    }
     cx.notify();
-    cx.spawn(async (cx) => {
-      await Promise.all(this.sources.map((source) => this.reload(source, cx)));
-    });
-  }
-
-  setSource(value, cx) {
-    this.sourceFilter = value;
-    this.projectFilter = null;
-    this.openPanel = null;
-    this.applyFilter();
-    cx.notify();
-  }
-
-  pullPath(pr) {
-    return pr.path ?? this.projectPath(pr.targetProjectId);
-  }
-
-  sourcePath(pr) {
-    return pr.sourcePath ?? this.projectPath(pr.sourceProjectId ?? pr.targetProjectId);
-  }
-
-  pullAuthor(pr) {
-    return pr.author ?? this.userName(pr.submitterId);
-  }
-
-  projectPath(id) {
-    const p = this.projects.get(id);
-    return p?.path || p?.name || `project ${id}`;
-  }
-
-  userName(id) {
-    if (id === -1) return "system";
-    const u = this.users.get(id);
-    return u?.name || u?.fullName || (id == null ? "unknown" : `user ${id}`);
+    for (const source of this.sources) this.refresh(source, cx);
   }
 
   projectOptions() {
     const counts = new Map();
-    for (const pr of this.allPulls) {
-      if (this.sourceFilter && pr.source !== this.sourceFilter) continue;
-      const path = this.pullPath(pr);
+    for (const b of this.allBuilds) {
+      if (this.sourceFilter && b.source !== this.sourceFilter) continue;
+      const { path } = b;
       counts.set(path, (counts.get(path) ?? 0) + 1);
     }
     return [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0]));
   }
 
-  branchText(pr) {
-    const from = this.sourcePath(pr);
-    const sourceProject = from !== this.pullPath(pr) ? `${from}:` : "";
-    return `${sourceProject}${pr.sourceBranch || "?"} → ${pr.targetBranch || "?"}`;
+  refLabel(refName) {
+    if (!refName) return "";
+    if (refName.startsWith("refs/heads/")) return refName.slice("refs/heads/".length);
+    if (refName.startsWith("refs/tags/")) return `tag ${refName.slice("refs/tags/".length)}`;
+    const pr = /^refs\/pulls\/(\d+)\//.exec(refName);
+    if (pr) return `PR #${pr[1]}`;
+    return refName.replace(/^refs\//, "");
   }
 
-  activityText(pr) {
-    const date = activityDate(pr);
-    const what = pr.lastActivity?.description;
-    const when = ago(date);
-    return what && when ? `${what} · ${when}` : when || what || "";
+  shortCommit(hash) {
+    return String(hash || "").slice(0, 7);
   }
 
-  activityFull(pr) {
-    const date = activityDate(pr);
-    return dateText(date);
+  refText(build) {
+    const ref = this.refLabel(build.refName);
+    const commit = this.shortCommit(build.commitHash);
+    return [ref, commit ? `@ ${commit}` : ""].filter(Boolean).join(" ") || "—";
   }
 
-  openPr(pr, cx) {
-    cx.open_url(pr.url ?? `${this.webBase}/~projects/${pr.targetProjectId}/pulls/${pr.number}`);
+  buildDuration(build) {
+    const start = Date.parse(build.runningDate || build.pendingDate || build.submitDate || "");
+    if (!Number.isFinite(start)) return "";
+    const end = Date.parse(build.finishDate || "");
+    if (Number.isFinite(end)) return durationText(Math.max(0, end - start));
+    if (isActive(build.status)) return durationText(Math.max(0, Date.now() - start));
+    return "";
+  }
+
+  activityText(build) {
+    if (build.finishDate) {
+      const word = build.status === "FAILED" ? "failed" : build.status === "CANCELLED" ? "cancelled" : "finished";
+      return `${word} ${ago(build.finishDate)}`;
+    }
+    if (build.status === "RUNNING") return `started ${ago(build.runningDate || build.pendingDate || build.submitDate)}`;
+    if (build.status === "WAITING" || build.status === "PENDING") return `queued ${ago(build.pendingDate || build.submitDate)}`;
+    return ago(build.finishDate || build.submitDate);
+  }
+
+  activityFull(build) {
+    return dateText(build.finishDate || build.submitDate);
+  }
+
+  openBuild(build, cx) {
+    cx.open_url(build.url);
   }
 
   openSource(source, cx) {
-    cx.open_url(source === "github" ? "https://github.com/pulls" : this.webBase);
+    cx.open_url(this.provider(source).home());
+  }
+
+  sourceIcon(t, build) {
+    return svg(`mods/builds/${build.source}.svg`).size(12).flex_none().text_color(t.dim);
   }
 
   isCompact() {
@@ -400,12 +362,8 @@ export default class Pulls extends View {
       .child(text);
   }
 
-  sourceIcon(t, pr) {
-    return svg(`mods/onedev-pulls/${pr.source}.svg`).size(12).flex_none().text_color(t.dim);
-  }
-
-  statusChip(t, pr) {
-    return this.chip(t, statusLabel(pr.status), statusColor(pr.status, t));
+  statusChip(t, build) {
+    return this.chip(t, statusLabel(build.status), statusColor(build.status, t));
   }
 
   inputView(t) {
@@ -439,7 +397,7 @@ export default class Pulls extends View {
 
   renderHeader(t, cx) {
     const compact = this.isCompact();
-    const refresh = this.actionButton(t, "od-refresh", "↻", "Refresh pull requests", (_e, cx) => {
+    const refresh = this.actionButton(t, "odb-refresh", "↻", "Refresh builds", (_e, cx) => {
       this.refreshAll(cx);
     });
     const openAll = h_flex()
@@ -449,9 +407,9 @@ export default class Pulls extends View {
         this.sources.map((source) =>
           this.actionButton(
             t,
-            `od-open-all-${source}`,
-            `${sourceLabel(source)} ↗`,
-            `Open ${sourceLabel(source)}`,
+            `odb-open-all-${source}`,
+            `${this.sourceLabel(source)} ↗`,
+            `Open ${this.sourceLabel(source)}`,
             (_e, cx) => this.openSource(source, cx),
           ),
         ),
@@ -463,7 +421,7 @@ export default class Pulls extends View {
           h_flex()
             .gap(8)
             .items_center()
-            .child(div().text_size(18).font_semibold().child("Pulls"))
+            .child(div().text_size(18).font_semibold().child("Builds"))
             .child(div().flex_1())
             .child(openAll)
             .child(refresh),
@@ -473,23 +431,24 @@ export default class Pulls extends View {
     return h_flex()
       .gap(10)
       .items_center()
-      .child(div().text_size(20).font_semibold().child("Pull requests"))
+      .child(div().text_size(20).font_semibold().child("Builds"))
       .child(div().flex_1().min_w(120).max_w(380).child(this.inputView(t)))
       .child(div().flex_1())
       .child(openAll)
       .child(refresh);
   }
 
-  toolbarButton(t, id, label, active, onClick) {
+  toolbarButton(t, id, label, active, color, onClick) {
+    const c = color || t.accent;
     return div()
       .id(id)
       .px(9)
       .py(5)
       .rounded(6)
       .border_1()
-      .border_color(active ? t.accent : t.border)
-      .bg(active ? t.raised : t.surface)
-      .text_color(active ? t.foreground : t.muted)
+      .border_color(active ? c : t.border)
+      .bg(active ? alpha(c, "22") : t.surface)
+      .text_color(active ? (color || c) : t.muted)
       .text_size(12)
       .cursor_pointer()
       .hover((s) => s.bg(t.hover).text_color(t.foreground))
@@ -525,8 +484,8 @@ export default class Pulls extends View {
       .items_center()
       .flex_wrap()
       .children(
-        STATUSES.map(([value, label]) =>
-          this.toolbarButton(t, `od-status-${value}`, label, this.status === value, (_e, cx) => {
+        FILTERS.map(([value, label]) =>
+          this.toolbarButton(t, `odb-status-${value}`, label, this.status === value, null, (_e, cx) => {
             this.setStatus(value, cx);
           }),
         ),
@@ -536,9 +495,10 @@ export default class Pulls extends View {
           this.sources.map((source) =>
             this.toolbarButton(
               t,
-              `od-source-${source}`,
-              sourceLabel(source),
+              `odb-source-${source}`,
+              this.sourceLabel(source),
               this.sourceFilter === source,
+              null,
               (_e, cx) => this.setSource(this.sourceFilter === source ? null : source, cx),
             ),
           ),
@@ -547,9 +507,10 @@ export default class Pulls extends View {
       .child(
         this.toolbarButton(
           t,
-          "od-project-filter",
+          "odb-project-filter",
           `${projectLabel}${this.openPanel === "project" ? " ▴" : " ▾"}`,
           !!this.projectFilter || this.openPanel === "project",
+          null,
           (_e, cx) => {
             this.openPanel = this.openPanel === "project" ? null : "project";
             cx.notify();
@@ -558,7 +519,7 @@ export default class Pulls extends View {
       )
       .when(!!this.projectFilter, (el) =>
         el.child(
-          this.toolbarButton(t, "od-clear-project", "Clear", false, (_e, cx) => {
+          this.toolbarButton(t, "odb-clear-project", "Clear", false, null, (_e, cx) => {
             this.projectFilter = null;
             this.openPanel = null;
             this.applyFilter();
@@ -572,7 +533,7 @@ export default class Pulls extends View {
     if (this.openPanel !== "project") return div();
     const options = this.projectOptions();
     return v_flex()
-      .id("od-panel")
+      .id("odb-panel")
       .p(10)
       .gap(8)
       .rounded(9)
@@ -587,7 +548,7 @@ export default class Pulls extends View {
           .when(!!this.projectFilter, (el) =>
             el.child(
               div()
-                .id("od-panel-clear")
+                .id("odb-panel-clear")
                 .px(6)
                 .py(2)
                 .rounded(5)
@@ -606,7 +567,7 @@ export default class Pulls extends View {
           .child(div().flex_1())
           .child(
             div()
-              .id("od-panel-close")
+              .id("odb-panel-close")
               .px(6)
               .py(2)
               .rounded(5)
@@ -630,7 +591,7 @@ export default class Pulls extends View {
                 options.map(([path, count], i) =>
                   this.optionButton(
                     t,
-                    `od-project-opt-${i}`,
+                    `odb-project-opt-${i}`,
                     `${path} · ${count}`,
                     this.projectFilter === path,
                     null,
@@ -643,7 +604,7 @@ export default class Pulls extends View {
                   ),
                 ),
               )
-          : div().text_size(12).text_color(t.dim).child("No projects in these pulls"),
+          : div().text_size(12).text_color(t.dim).child("No projects in these builds"),
       );
   }
 
@@ -654,7 +615,7 @@ export default class Pulls extends View {
     cx.notify();
   }
 
-  openButton(t, id, pr, cx) {
+  openButton(t, id, build, cx) {
     return div()
       .id(id)
       .w(22)
@@ -668,17 +629,17 @@ export default class Pulls extends View {
       .text_color(t.muted)
       .cursor_pointer()
       .hover((s) => s.bg(t.hover).text_color(t.accent))
-      .tooltip(`Open pull request in ${sourceLabel(pr.source)}`)
-      .on_click((_e, cx) => this.openPr(pr, cx))
+      .tooltip(`Open build in ${this.sourceLabel(build.source)}`)
+      .on_click((_e, cx) => this.openBuild(build, cx))
       .child("↗");
   }
 
-  compactCard(t, pr, cx) {
-    const path = this.pullPath(pr);
-    const branch = this.branchText(pr);
-    const comments = pr.commentCount ?? 0;
+  compactCard(t, build, cx) {
+    const { path } = build;
+    const ref = this.refText(build);
+    const duration = this.buildDuration(build);
     return v_flex()
-      .id(`od-card-${pr.id}`)
+      .id(`odb-card-${build.id}`)
       .p(10)
       .gap(6)
       .border_b(1)
@@ -687,10 +648,10 @@ export default class Pulls extends View {
         h_flex()
           .gap(6)
           .items_center()
-          .child(this.sourceIcon(t, pr))
+          .child(this.sourceIcon(t, build))
           .child(
             div()
-              .id(`od-proj-${pr.id}`)
+              .id(`odb-proj-${build.id}`)
               .min_w(0)
               .truncate()
               .text_size(11.5)
@@ -699,10 +660,10 @@ export default class Pulls extends View {
               .hover((s) => s.text_color(t.accent))
               .tooltip(`Filter to ${path}`)
               .on_click((_e, cx) => this.filterByProject(path, cx))
-              .child(`${path} #${pr.number}`),
+              .child(`${path} #${build.number}`),
           )
           .child(div().flex_1())
-          .child(this.statusChip(t, pr)),
+          .child(this.statusChip(t, build)),
       )
       .child(
         h_flex()
@@ -710,7 +671,7 @@ export default class Pulls extends View {
           .items_center()
           .child(
             div()
-              .id(`od-title-${pr.id}`)
+              .id(`odb-job-${build.id}`)
               .flex_1()
               .min_w(0)
               .truncate()
@@ -718,31 +679,34 @@ export default class Pulls extends View {
               .text_color(t.foreground)
               .cursor_pointer()
               .hover((s) => s.text_color(t.accent))
-              .tooltip(pr.title)
-              .on_click((_e, cx) => this.openPr(pr, cx))
-              .child(pr.title),
+              .tooltip(`${build.jobName || "build"} #${build.number}`)
+              .on_click((_e, cx) => this.openBuild(build, cx))
+              .child(build.jobName || "build"),
           )
-          .child(this.openButton(t, `od-open-${pr.id}`, pr, cx)),
+          .child(this.openButton(t, `odb-open-${build.id}`, build, cx)),
       )
-      .child(div().text_size(11.5).text_color(t.muted).truncate().tooltip(branch).child(branch))
+      .child(div().text_size(11.5).text_color(t.muted).truncate().tooltip(build.refName || ref).child(ref))
       .child(
         h_flex()
           .gap(6)
           .items_center()
           .flex_wrap()
-          .when(!!pr.workInProgress, (el) => el.child(this.chip(t, "Draft", t.muted)))
-          .when(!!pr.autoMerge?.enabled, (el) => el.child(this.chip(t, "Auto-merge", t.accent)))
-          .child(div().text_size(11).text_color(t.muted).child(this.pullAuthor(pr)))
-          .when(comments > 0, (el) =>
-            el.child(div().text_size(11).text_color(t.muted).child(`${comments} comment${comments === 1 ? "" : "s"}`)),
-          )
-          .child(div().text_size(11).text_color(t.dim).tooltip(this.activityFull(pr)).child(this.activityText(pr))),
+          .when(!!build.paused, (el) => el.child(this.chip(t, "Paused", t.muted)))
+          .when(!!duration, (el) => el.child(div().text_size(11).text_color(t.muted).child(duration)))
+          .child(div().text_size(11).text_color(t.muted).child(build.author))
+          .child(
+            div()
+              .text_size(11)
+              .text_color(t.dim)
+              .tooltip(this.activityFull(build))
+              .child(this.activityText(build)),
+          ),
       );
   }
 
   renderTableHeader(t) {
     return h_flex()
-      .id("od-thead")
+      .id("odb-thead")
       .px(10)
       .py(7)
       .gap(10)
@@ -752,32 +716,35 @@ export default class Pulls extends View {
       .text_size(11)
       .font_medium()
       .text_color(t.muted)
-      .child(div().w(76).child("Status"))
-      .child(div().w(190).child("Pull"))
-      .child(div().flex_1().child("Title"))
-      .child(div().w(210).child("Branches"))
-      .child(div().w(130).child("Activity"))
+      .child(div().w(84).child("Status"))
+      .child(div().w(180).child("Build"))
+      .child(div().w(130).child("Job"))
+      .child(div().flex_1().child("Ref"))
+      .child(div().w(70).child("Commit"))
+      .child(div().w(80).child("Time"))
       .child(div().w(84).child("Author"))
+      .child(div().w(130).child("When"))
       .child(div().w(22));
   }
 
-  rowView(t, pr, cx) {
-    const path = this.pullPath(pr);
-    const branch = this.branchText(pr);
-    const comments = pr.commentCount ?? 0;
+  rowView(t, build, cx) {
+    const { path } = build;
+    const ref = this.refLabel(build.refName) || "—";
+    const commit = this.shortCommit(build.commitHash);
+    const duration = this.buildDuration(build);
     return h_flex()
-      .id(`od-row-${pr.id}`)
+      .id(`odb-row-${build.id}`)
       .px(10)
       .py(8)
       .gap(10)
       .items_center()
       .border_b(1)
       .border_color(t.border)
-      .child(div().w(76).flex_none().child(this.statusChip(t, pr)))
+      .child(div().w(84).flex_none().child(this.statusChip(t, build)))
       .child(
         h_flex()
-          .id(`od-proj-${pr.id}`)
-          .w(190)
+          .id(`odb-proj-${build.id}`)
+          .w(180)
           .flex_none()
           .gap(6)
           .items_center()
@@ -787,20 +754,18 @@ export default class Pulls extends View {
           .hover((s) => s.text_color(t.accent))
           .tooltip(`Filter to ${path}`)
           .on_click((_e, cx) => this.filterByProject(path, cx))
-          .child(this.sourceIcon(t, pr))
-          .child(div().flex_1().min_w(0).truncate().child(`${path} #${pr.number}`)),
+          .child(this.sourceIcon(t, build))
+          .child(div().flex_1().min_w(0).truncate().child(`${path} #${build.number}`)),
       )
       .child(
         h_flex()
-          .flex_1()
-          .min_w(0)
-          .gap(5)
+          .w(130)
+          .flex_none()
+          .gap(4)
           .items_center()
-          .when(!!pr.workInProgress, (el) => el.child(this.chip(t, "Draft", t.muted)))
-          .when(!!pr.autoMerge?.enabled, (el) => el.child(this.chip(t, "Auto", t.accent)))
           .child(
             div()
-              .id(`od-title-${pr.id}`)
+              .id(`odb-job-${build.id}`)
               .flex_1()
               .min_w(0)
               .truncate()
@@ -808,15 +773,25 @@ export default class Pulls extends View {
               .text_color(t.foreground)
               .cursor_pointer()
               .hover((s) => s.text_color(t.accent))
-              .tooltip(pr.title)
-              .on_click((_e, cx) => this.openPr(pr, cx))
-              .child(pr.title),
+              .tooltip(`${build.jobName || "build"} #${build.number}`)
+              .on_click((_e, cx) => this.openBuild(build, cx))
+              .child(build.jobName || "build"),
           )
-          .when(comments > 0, (el) =>
-            el.child(div().flex_none().text_size(11).text_color(t.muted).child(`${comments} comment${comments === 1 ? "" : "s"}`)),
-          ),
+          .when(!!build.paused, (el) => el.child(this.chip(t, "Paused", t.muted))),
       )
-      .child(div().w(210).flex_none().truncate().text_size(11.5).text_color(t.muted).tooltip(branch).child(branch))
+      .child(
+        div()
+          .flex_1()
+          .min_w(0)
+          .truncate()
+          .text_size(11.5)
+          .text_color(t.muted)
+          .tooltip(build.refName || ref)
+          .child(ref),
+      )
+      .child(div().w(70).flex_none().truncate().text_size(11.5).text_color(t.muted).tooltip(build.commitHash || "").child(commit || "—"))
+      .child(div().w(80).flex_none().truncate().text_size(11.5).text_color(t.muted).child(duration || "—"))
+      .child(div().w(84).flex_none().truncate().text_size(11.5).text_color(t.muted).child(build.author))
       .child(
         div()
           .w(130)
@@ -824,11 +799,10 @@ export default class Pulls extends View {
           .truncate()
           .text_size(11.5)
           .text_color(t.muted)
-          .tooltip(this.activityFull(pr))
-          .child(this.activityText(pr)),
+          .tooltip(this.activityFull(build))
+          .child(this.activityText(build)),
       )
-      .child(div().w(84).flex_none().truncate().text_size(11.5).text_color(t.muted).child(this.pullAuthor(pr)))
-      .child(this.openButton(t, `od-open-${pr.id}`, pr, cx));
+      .child(this.openButton(t, `odb-open-${build.id}`, build, cx));
   }
 
   errorBanner(t, source) {
@@ -846,11 +820,11 @@ export default class Pulls extends View {
           .min_w(0)
           .text_size(11.5)
           .text_color(t.blocked)
-          .child(`${sourceLabel(source)}: ${this.loads[source].error}`),
+          .child(`${this.sourceLabel(source)}: ${this.loads[source].error}`),
       )
       .child(
         div()
-          .id(`od-retry-${source}`)
+          .id(`odb-retry-${source}`)
           .flex_none()
           .px(10)
           .py(4)
@@ -869,36 +843,37 @@ export default class Pulls extends View {
   renderBody(t, cx) {
     const shown = this.shownSources();
     const failed = shown.filter((s) => this.loads[s].error);
-    const waiting = shown.filter((s) => this.loads[s].loading);
-    const body = v_flex().children(failed.map((s) => this.errorBanner(t, s)));
-    if (this.pulls.length) {
-      const compact = this.isCompact();
-      return body.children(
-        this.pulls.map((pr) => (compact ? this.compactCard(t, pr, cx) : this.rowView(t, pr, cx))),
-      );
+    const banners = v_flex().children(failed.map((s) => this.errorBanner(t, s)));
+    if (!this.builds.length) {
+      let empty;
+      if (!this.detected) empty = "Loading builds…";
+      else if (!this.sources.length) empty = "No forge is set up. Sign in with `tod`, `gh auth login` or `tea login add`.";
+      else if (shown.some((s) => this.loads[s].loading)) empty = "Loading builds…";
+      else if (this.search.trim() || this.projectFilter) empty = "No builds match these filters.";
+      else if (failed.length === shown.length) return banners;
+      else if (this.status === "all") empty = "No builds yet.";
+      else empty = `No ${filterLabel(this.status).toLowerCase()} builds.`;
+      return banners.child(div().p(16).text_size(12).text_color(t.dim).child(empty));
     }
-    let empty;
-    if (waiting.length) empty = "Loading pull requests…";
-    else if (this.search.trim() || this.projectFilter) empty = "No pulls match these filters.";
-    else if (failed.length === shown.length) return body;
-    else empty = `No ${this.statusWord()} pull requests${failed.length || this.sourceFilter ? ` on ${shown.filter((s) => !failed.includes(s)).map(sourceLabel).join(" or ")}` : ""}.`;
-    return body.child(div().p(16).text_size(12).text_color(t.dim).child(empty));
-  }
 
-  shownSources() {
-    return this.sources.filter((s) => !this.sourceFilter || s === this.sourceFilter);
-  }
-
-  statusWord() {
-    return STATUSES.find(([v]) => v === this.status)[1].toLowerCase();
+    const compact = this.isCompact();
+    const list = v_flex().children(
+      this.builds.map((build) => (compact ? this.compactCard(t, build, cx) : this.rowView(t, build, cx))),
+    );
+    return banners.child(list);
   }
 
   footerText() {
     const bits = [];
     const shown = this.shownSources();
-    const total = shown.reduce((n, s) => n + this.loads[s].pulls.length, 0);
-    const all = `${shown.some((s) => this.loads[s].capped) ? "latest " : ""}${total} ${this.statusWord()} ${total === 1 ? "pull" : "pulls"}`;
-    bits.push(this.pulls.length === total ? all : `${this.pulls.length} shown of ${all}`);
+    const loaded = this.allBuilds.filter((b) => shown.includes(b.source));
+    const capped = shown.some((s) => this.loads[s].capped);
+    const active = loaded.filter((b) => isActive(b.status)).length;
+    const n = loaded.length;
+    const kind = this.status === "all" ? "" : `${filterLabel(this.status).toLowerCase()} `;
+    let base = `${capped ? "latest " : ""}${n} ${kind}${n === 1 ? "build" : "builds"}`;
+    if (this.status === "all" && active) base = `${active} active · ${base}`;
+    bits.push(this.builds.length === n ? base : `${this.builds.length} shown of ${base}`);
     if (this.projectFilter) bits.push(`project ${this.projectFilter}`);
     if (this.search.trim()) bits.push(`search “${this.search.trim()}”`);
     if (this.updatedAt) {
@@ -912,7 +887,7 @@ export default class Pulls extends View {
     const t = theme();
     const compact = this.isCompact();
     const root = v_flex()
-      .id("od-pulls")
+      .id("odb-builds")
       .size_full()
       .min_h(0)
       .p(this.bare ? 10 : 14)
@@ -926,7 +901,7 @@ export default class Pulls extends View {
         }
       });
     const table = v_flex()
-      .id("od-table")
+      .id("odb-table")
       .flex_1()
       .min_h(0)
       .rounded(compact ? 8 : 10)
@@ -937,7 +912,7 @@ export default class Pulls extends View {
       .when(!compact, (el) => el.child(this.renderTableHeader(t)))
       .child(
         v_flex()
-          .id("od-rows")
+          .id("odb-rows")
           .flex_1()
           .min_h(0)
           .overflow_y_scrollbar()
@@ -950,7 +925,7 @@ export default class Pulls extends View {
       .child(table)
       .child(
         div()
-          .id("od-footer")
+          .id("odb-footer")
           .text_size(11)
           .text_color(t.dim)
           .child(this.footerText()),

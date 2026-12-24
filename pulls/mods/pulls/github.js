@@ -1,6 +1,30 @@
 // GitHub pull requests through the `gh` CLI, in the shape main.js draws.
 // No Herdr imports here, so node can test it.
 
+import { ghAvailable } from "./forge.js";
+
+export function github(io) {
+  return {
+    id: "github",
+    label: "GitHub",
+    // GitHub counts requests against an hourly limit, so it is asked less often.
+    interval: 60000,
+    available: () => ghAvailable(io),
+    home: () => "https://github.com/pulls",
+    async list(status, limit) {
+      let result;
+      try {
+        result = await io.exec("gh", pullsArgs(status, limit), { timeout: 20000 });
+      } catch (e) {
+        throw new Error(`Couldn't run gh: ${String(e?.message || e)}`);
+      }
+      const found = parsePulls(result, status, limit);
+      if (found.failed) throw new Error(found.error);
+      return found;
+    },
+  };
+}
+
 const STATE = {
   open: "is:open",
   merged: "is:merged",

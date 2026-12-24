@@ -1,0 +1,66 @@
+// OneDev pull requests, with the access token the `tod` CLI uses.
+
+import { getJson, todLogin, trimSlash } from "./forge.js";
+
+export function onedev(io, options = {}) {
+  let auth = null;
+  let projects = new Map();
+  let users = new Map();
+  let metaAt = 0;
+
+  const get = async (path, params) => {
+    try {
+      return await getJson(io, `${auth.api}${path}`, params, `Bearer ${auth.token}`);
+    } catch (e) {
+      // A replaced token is picked up from the config on the next try.
+      if (e.status === 401) auth = null;
+      throw e;
+    }
+  };
+
+  async function loadMeta() {
+    const [p, u] = await Promise.allSettled([
+      get("/projects", [["offset", 0], ["count", 500]]),
+      get("/users", [["offset", 0], ["count", 200]]),
+    ]);
+    if (p.status === "fulfilled") projects = new Map(p.value.map((x) => [x.id, x]));
+    if (u.status === "fulfilled") users = new Map(u.value.map((x) => [x.id, x]));
+    if (p.status === "fulfilled" && u.status === "fulfilled") metaAt = Date.now();
+  }
+
+  const projectPath = (id) => projects.get(id)?.path || projects.get(id)?.name || `project ${id}`;
+  const userName = (id) => {
+    if (id === -1) return "system";
+    return users.get(id)?.name || users.get(id)?.fullName || (id == null ? "unknown" : `user ${id}`);
+  };
+
+  return {
+    id: "onedev",
+    label: "OneDev",
+    interval: 15000,
+    async available() {
+      auth ??= await todLogin(io, options);
+      return !!auth;
+    },
+    home: () => auth?.web ?? trimSlash(options.web),
+    async list(status, limit) {
+      auth ??= await todLogin(io, options);
+      if (!auth) throw new Error("No OneDev config");
+      const { web } = auth;
+      const data = await get("/pulls", [["query", status], ["offset", 0], ["count", limit]]);
+      const found = Array.isArray(data) ? data : [];
+      const unknown = found.some((pr) => !projects.has(pr.targetProjectId) || (pr.submitterId > 0 && !users.has(pr.submitterId)));
+      if (unknown || Date.now() - metaAt > 60000) await loadMeta();
+      const pulls = found.map((pr) => ({
+        ...pr,
+        source: "onedev",
+        id: `od-${pr.id}`,
+        path: projectPath(pr.targetProjectId),
+        sourcePath: projectPath(pr.sourceProjectId ?? pr.targetProjectId),
+        author: userName(pr.submitterId),
+        url: `${web}/~projects/${pr.targetProjectId}/pulls/${pr.number}`,
+      }));
+      return { pulls, capped: pulls.length >= limit, error: null };
+    },
+  };
+}

@@ -1,0 +1,88 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { parseTeaLogins, teaLogin, todLogin } from "./forge.js";
+import { onedev } from "./onedev.js";
+import { github } from "./github.js";
+import { forgejo } from "./forgejo.js";
+
+const TEA = `logins:
+    - name: other
+      url: https://other.example/
+      token: aaa
+      default: false
+    - name: main
+      url: https://git.example
+      token: "bbb"
+      default: true
+      user: me
+preferences:
+    editor: false
+`;
+
+const ok = (body) => ({ ok: true, json: async () => body });
+
+function fakeIo({ files = {}, exec, routes = () => null } = {}) {
+  return {
+    home: () => "/h",
+    readTextFile: async (path) => files[path] ?? null,
+    exec: exec ?? (async () => { throw new Error("not installed"); }),
+    fetch: async (url, init) => {
+      const body = routes(new URL(url), init);
+      return body ? ok(body) : { ok: false, status: 404, text: async () => '{"message":"nope"}' };
+    },
+  };
+}
+
+test("tea logins: the default unless one is named, and only those with a token", async () => {
+  assert.deepEqual(parseTeaLogins(TEA).map((l) => l.name), ["other", "main"]);
+  const io = fakeIo({ files: { "/h/.config/tea/config.yml": TEA } });
+  assert.deepEqual(await teaLogin(io), { url: "https://git.example", token: "bbb", user: "me" });
+  assert.equal((await teaLogin(io, { login: "other" })).url, "https://other.example");
+  assert.equal(await teaLogin(io, { login: "gone" }), null);
+  assert.equal(await teaLogin(fakeIo()), null);
+});
+
+test("nothing set up means no forge is available", async () => {
+  const io = fakeIo();
+  for (const make of [onedev, github, forgejo]) assert.equal(await make(io).available(), false);
+  assert.equal(await github(fakeIo({ exec: async () => ({ code: 1 }) })).available(), false);
+  assert.equal(await todLogin(fakeIo({ files: { "/h/.config/tod/config": "server-url=https://o.example\n" } })), null);
+});
+
+test("onedev names projects and authors, and links to the pull", async () => {
+  const io = fakeIo({
+    files: { "/h/.config/tod/config": "server-url=https://o.example/\naccess-token=t\n" },
+    routes: (url) => ({
+      "/~api/pulls": [{ id: 1, number: 7, targetProjectId: 3, submitterId: 5 }],
+      "/~api/projects": [{ id: 3, path: "a/b" }],
+      "/~api/users": [{ id: 5, name: "sam" }],
+    })[url.pathname],
+  });
+  const provider = onedev(io);
+  assert.equal(await provider.available(), true);
+  const [pr] = (await provider.list("open", 10)).pulls;
+  assert.deepEqual([pr.id, pr.path, pr.author, pr.url], ["od-1", "a/b", "sam", "https://o.example/~projects/3/pulls/7"]);
+});
+
+test("forgejo splits closed into merged and discarded, and fills in branches", async () => {
+  const issue = (id, merged) => ({
+    id, number: id, title: "t", html_url: "u", updated_at: `2026-12-0${id}`,
+    repository: { full_name: "me/r" }, user: { login: "me" }, pull_request: { merged },
+  });
+  let details = 0;
+  const io = fakeIo({
+    files: { "/h/.config/tea/config.yml": TEA },
+    routes: (url, init) => {
+      assert.equal(init.headers.Authorization, "token bbb");
+      if (url.pathname === "/api/v1/repos/issues/search") return [issue(1, true), issue(2, false)];
+      details += 1;
+      return { head: { label: "feat", repo: { full_name: "me/r" } }, base: { ref: "main" } };
+    },
+  });
+  const provider = forgejo(io);
+  const merged = await provider.list("merged", 10);
+  assert.deepEqual(merged.pulls.map((p) => [p.id, p.status, p.sourceBranch, p.targetBranch]), [["fj-1", "MERGED", "feat", "main"]]);
+  assert.deepEqual((await provider.list("discarded", 10)).pulls.map((p) => p.id), ["fj-2"]);
+  await provider.list("merged", 10);
+  assert.equal(details, 2);
+});

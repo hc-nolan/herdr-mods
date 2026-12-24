@@ -400,7 +400,7 @@
                           "id": "pulls",
                           "type": "block",
                           "content": {
-                            "mod": "onedev-pulls",
+                            "mod": "pulls",
                             "props": {
                               "bare": true
                             }
@@ -410,7 +410,7 @@
                           "id": "builds",
                           "type": "block",
                           "content": {
-                            "mod": "onedev-builds",
+                            "mod": "builds",
                             "props": {
                               "bare": true
                             }

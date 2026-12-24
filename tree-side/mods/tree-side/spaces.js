@@ -89,7 +89,7 @@ function tone(t, status) {
 
 export async function coreMachines() {
   const result = await hc(["machine", "ls", "--json"]);
-  return result.code === 0 ? (JSON.parse(result.stdout).machines ?? []).filter(m => !m.temporary) : null;
+  return result.code === 0 ? JSON.parse(result.stdout).machines ?? [] : null;
 }
 
 export class SpaceList {
@@ -114,6 +114,8 @@ export class SpaceList {
     this.opening = {}; // folder key -> when a terminal was last asked for there
     this.activeAt = -1; // the shown tab's place among the list's children (headers and rows), -1 when not drawn
     this.machines = [];
+    this.allMachines = []; // with the temporary ones, which have no header of their own
+    this.homeAfter = {}; // machine -> when to ask for its home folder again
     this.machinesLoaded = false;
     this.homes = { "": home() }; // machine ("" for this one) -> home folder
     try {
@@ -138,7 +140,7 @@ export class SpaceList {
   checkNew(cx) {
     const sp = spaces(), ms = machines();
     for (const s of sp) if (s.machine) this.findHome(s.machine, cx);
-    for (const m of this.machines) if (m.state === "connected") this.findHome(m.name, cx);
+    for (const m of this.allMachines) if (m.state === "connected") this.findHome(m.name, cx);
     const ps = panes(), tabs = tabsOf(sp, ps);
     const due = this.due(Date.now(), ps, tabs, ms);
     if (due.size) this.refreshGit(due, cx);
@@ -152,7 +154,7 @@ export class SpaceList {
     const due = new Map();
     for (const key of this.wanted) {
       const [machine, path] = JSON.parse(key);
-      if (machine && this.machines.find(m => m.name === machine)?.state !== "connected") continue;
+      if (machine && this.allMachines.find(m => m.name === machine)?.state !== "connected") continue;
       const had = this.listings.get(key);
       if (had && !(active && now - had.at > (machine ? RELIST_REMOTE : RELIST))) continue;
       if (!due.has(machine)) due.set(machine, []);
@@ -173,10 +175,10 @@ export class SpaceList {
           }
           if (changed) cx.notify();
         } catch {
-          // Couldn't ask: keep what it showed, look again later.
+          // Couldn't ask: keep what it showed, say so where it showed nothing, look again later.
           for (const path of paths) {
             const key = folderKey(machine, path);
-            this.listings.set(key, { ...(this.listings.get(key) ?? { entries: [] }), at: Date.now() });
+            this.listings.set(key, { ...(this.listings.get(key) ?? { entries: [], failed: true }), at: Date.now() });
           }
           cx.notify();
         } finally {
@@ -187,13 +189,15 @@ export class SpaceList {
   }
 
   findHome(machine, cx) {
-    if (machine in this.homes) return;
+    if (machine in this.homes || Date.now() < this.homeAfter[machine]) return;
     this.homes[machine] = null;
     cx.spawn(async cx => {
       try {
         const r = await exec("sh", ["-c", 'printf %s "$HOME"'], { on: machine });
-        if (r.code === 0) { this.homes[machine] = r.stdout; cx.notify(); }
-      } catch { delete this.homes[machine]; }
+        if (r.code === 0 && r.stdout) { this.homes[machine] = r.stdout; cx.notify(); return; }
+      } catch {}
+      delete this.homes[machine];
+      this.homeAfter[machine] = Date.now() + RELIST_REMOTE;
     });
   }
 
@@ -265,7 +269,8 @@ export class SpaceList {
       try {
         const known = await coreMachines();
         if (known) {
-          this.machines = known;
+          this.allMachines = known;
+          this.machines = known.filter(m => !m.temporary);
           this.machinesLoaded = true;
           // Another version may have re-paired the machine while this store was inactive.
           let repaired = false;
@@ -613,7 +618,7 @@ export class SpaceList {
     return machineNames.flatMap((m) => {
       const mine = shown(rows).filter((r) => r.machine === m);
       const repair = this.reconnecting[m];
-      const machine = this.machines.find(k => k.name === m) ?? repair?.machine;
+      const machine = this.allMachines.find(k => k.name === m) ?? repair?.machine;
       const connected = !m || machine?.state === "connected";
       const rebuilt = this.rebuilt(machine) || !!repair;
       const login = machine?.state === "needs_login" ? `hc machine login ${m}` : null;

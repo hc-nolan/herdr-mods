@@ -131,9 +131,11 @@ export function treeRows(tabs, { machines = [null], roots = DEFAULT_ROOTS, listi
         rows.push({ type: "file", id: JSON.stringify([machine, top.path, file]), machine, path: file,
           name: e.name, depth: depth + 1 });
       }
-      const note = !direct.length ? null : !listing ? "Loading\u2026" : listing.limited && all ? "More not listed" : null;
+      const note = !direct.length ? null : !listing ? "Loading\u2026" : listing.failed ? "Couldn't list files" : listing.limited && all ? "More not listed" : null;
       if (note) rows.push({ type: "note", id: `note-${id}`, machine, text: note, depth: depth + 1 });
     };
+    // Missing roots keep being listed, so one made or mounted later comes back.
+    for (const path of roots.map((r) => rootPath(r, home))) if (path) wanted.add(folderKey(machine, path));
     for (const top of topsOf(mine, roots, listings, machine, home)) {
       walk(top, top.path, rootEntry(top.path, home), 0, top.tabs);
     }

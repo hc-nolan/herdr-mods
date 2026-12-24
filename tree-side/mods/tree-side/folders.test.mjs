@@ -29,6 +29,12 @@ test("files show on request where a terminal is, hidden ones out", () => {
     ["0:~", "1:t", "1:.rc", "1:z.md"]);
 });
 
+test("a folder that couldn't be listed says so", () => {
+  const list = new Map([[folderKey(null, "/home/u"), { entries: [], failed: true }]]);
+  const { rows } = build([tab("t", "/home/u")], { listings: list });
+  assert.equal(rows.at(-1).text, "Couldn't list files");
+});
+
 test("the way to a terminal opens, listed or not, through hidden folders", () => {
   const { rows, wanted } = build([tab("t", "/home/u/.config/app")], { listings: listings({ "/home/u": [] }) });
   assert.deepEqual(shape(rows), ["0:~", "1:.config", "2:app", "3:t"]);
@@ -62,7 +68,9 @@ test("a terminal above home doesn't swallow other folders", () => {
 
 test("a missing root is hidden unless a terminal is there", () => {
   const list = listings({ "/home/u/gone": null });
-  assert.deepEqual(shape(build([], { roots: ["~/gone"], listings: list }).rows), []);
+  const gone = build([], { roots: ["~/gone"], listings: list });
+  assert.deepEqual(shape(gone.rows), []);
+  assert.deepEqual([...gone.wanted], [folderKey(null, "/home/u/gone")]);
   assert.deepEqual(shape(build([tab("t", "/home/u/gone")], { roots: ["~/gone"], listings: list }).rows), ["0:~/gone", "1:t"]);
 });
 

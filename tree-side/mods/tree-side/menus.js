@@ -65,7 +65,7 @@ export class SidebarMenu {
     if (options.menu === "machines") {
       this.scroll = ScrollHandle.new();
       cx.spawn(async cx => {
-        try { this.coreMachines = await coreMachines(); cx.notify(); } catch {}
+        try { this.coreMachines = (await coreMachines())?.filter(m => !m.temporary); cx.notify(); } catch {}
       });
     }
   }

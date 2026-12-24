@@ -52,7 +52,7 @@ in `accent`, Merged in `done`, Closed in `blocked`.
 - GitHub: one `gh api graphql` call through `herdr.exec`, searching your own,
   involved and review-requested pull requests, 100 each.
 - Forgejo: `/api/v1/repos/issues/search` for your own repositories and pulls you
-  opened, are assigned, are mentioned in or are asked to review, 50 each, then
+  opened, are assigned, are mentioned in or are asked to review, 50 a page and up to 5 pages each, then
   `/repos/{owner}/{repo}/pulls/{n}` for branch names.
 - As a side panel: the `herdr-tabs` mod and this block in `panel-body`:
 
@@ -66,7 +66,8 @@ in `accent`, Merged in `done`, Closed in `blocked`.
   configs, and runs `gh`.
 - GitHub's search index lags, so keep only results whose state matches the tab.
 - `gh` exit code 4 means signed out: "gh isn't signed in. Run `gh auth login`."
-- Only the first results of each query are listed: 100, or 50 on Forgejo.
+- Only the newest 100 pulls of each forge are listed. Forgejo reads at most 250
+  results a query, so an old closed pull behind that many merged ones is missed.
 - The stock tab bar has no button for it in the side panel.
 
 ## Done when

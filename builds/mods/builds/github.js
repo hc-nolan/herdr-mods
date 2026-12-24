@@ -83,7 +83,7 @@ export function github(io, options = {}) {
           QUERIES[filter].map((q) => api(`repos/${repo}/actions/runs?per_page=${PER_REPO}${q ? `&status=${q}` : ""}`)),
         );
         return pageRuns(pages, (run) => toBuild(repo, run));
-      }, !!options.repos?.length);
+      }, Array.isArray(options.repos));
       return { builds: newest(found.builds, limit), capped: found.more || found.builds.length > limit, error: found.error };
     },
   };

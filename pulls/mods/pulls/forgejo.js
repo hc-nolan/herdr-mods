@@ -11,11 +11,13 @@ const MAX_PAGES = 5;
 
 export function forgejo(io, options = {}) {
   let auth = null;
+  // Kept when a rejected token clears `auth`, so the "open" button still works.
+  let site = "";
   // Branch names are only on each pull, so they are kept until the pull changes.
   const branches = new Map();
 
   const get = async (path, params) => {
-    const login = (auth ??= await teaLogin(io, options));
+    const login = await load();
     if (!login) throw new Error("No tea login");
     try {
       return await getJson(io, `${login.url}/api/v1${path}`, params, `token ${login.token}`);
@@ -42,6 +44,7 @@ export function forgejo(io, options = {}) {
 
   async function load() {
     auth ??= await teaLogin(io, options);
+    if (auth) site = auth.url;
     return auth;
   }
 
@@ -50,7 +53,7 @@ export function forgejo(io, options = {}) {
     label: "Forgejo",
     interval: 30000,
     available: async () => !!(await load()),
-    home: () => (auth ? `${auth.url}/pulls` : ""),
+    home: () => (site ? `${site}/pulls` : ""),
     async list(status, limit) {
       if (!(await load())) throw new Error("No tea login");
       const login = auth;

@@ -112,8 +112,7 @@ export default class Builds extends View {
 
     const io = { exec, readTextFile, home, fetch: (url, init) => fetch(url, init) };
     const all = [onedev(io, p), github(io, p.github), forgejo(io, p.forgejo)];
-    const wanted = all.filter((x) => !Array.isArray(p.sources) || p.sources.includes(x.id));
-    this.providers = wanted.length ? wanted : all;
+    this.providers = Array.isArray(p.sources) ? all.filter((x) => p.sources.includes(x.id)) : all;
     this.sources = [];
     this.detected = false;
     this.sourceFilter = null;

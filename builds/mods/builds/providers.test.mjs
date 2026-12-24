@@ -74,3 +74,21 @@ test("cut-off results say so and keep running builds", async () => {
   const found = await github(io, { repos: ["me/a"] }).list("all", 1);
   assert.deepEqual([found.capped, found.builds.map((b) => b.status)], [true, ["RUNNING"]]);
 });
+
+test("an empty repo list lists nothing; all 404 is an error; a rejected token keeps the address", async () => {
+  const none = { exec: async () => assert.fail("asked anyway") };
+  assert.deepEqual((await github(none, { repos: [] }).list("all", 10)).builds, []);
+  const gone = {
+    exec: async (_c, [, path]) =>
+      path.startsWith("user/repos") ? { code: 0, stdout: '[{"full_name":"me/a"}]' } : { code: 1, stderr: "HTTP 404" },
+  };
+  await assert.rejects(github(gone).list("all", 10), /404 from every repository/);
+  const refused = {
+    home: () => "/h",
+    readTextFile: async () => "server-url=https://o.example\naccess-token=t\n",
+    fetch: async () => ({ ok: false, status: 401, text: async () => "" }),
+  };
+  const provider = onedev(refused);
+  await assert.rejects(provider.list("all", 10), /401/);
+  assert.equal(provider.home(), "https://o.example");
+});

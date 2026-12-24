@@ -50,8 +50,10 @@ export function toBuild(repo, run) {
 
 export function forgejo(io, options = {}) {
   let auth = null;
+  // Kept when a rejected token clears `auth`, so the "open" button still works.
+  let site = "";
   const get = async (path, params) => {
-    const login = (auth ??= await teaLogin(io, options));
+    const login = await load();
     if (!login) throw new Error("No tea login");
     try {
       return await getJson(io, `${login.url}/api/v1${path}`, params, `token ${login.token}`);
@@ -69,6 +71,7 @@ export function forgejo(io, options = {}) {
 
   async function load() {
     auth ??= await teaLogin(io, options);
+    if (auth) site = auth.url;
     return auth;
   }
 
@@ -77,7 +80,7 @@ export function forgejo(io, options = {}) {
     label: "Forgejo",
     interval: 30000,
     available: async () => !!(await load()),
-    home: () => auth?.url ?? "",
+    home: () => site,
     async list(filter, limit) {
       if (!(await load())) throw new Error("No tea login");
       const found = await runsAcross(await repos(), async (repo) => {
@@ -87,7 +90,7 @@ export function forgejo(io, options = {}) {
           ),
         );
         return pageRuns(pages, (run) => toBuild(repo, run));
-      }, !!options.repos?.length);
+      }, Array.isArray(options.repos));
       return { builds: newest(found.builds, limit), capped: found.more || found.builds.length > limit, error: found.error };
     },
   };

@@ -3,6 +3,7 @@
 import { mapLimit } from "./forge.js";
 
 export async function runsAcross(repos, fetchRuns, named = false) {
+  let missing = 0;
   const results = await mapLimit(repos, 5, async (repo) => {
     try {
       return await fetchRuns(repo);
@@ -10,12 +11,15 @@ export async function runsAcross(repos, fetchRuns, named = false) {
       // Actions turned off answers 404. For a repository the person named, that is worth saying.
       if (e.status !== 404) throw e;
       if (named) throw new Error(`${repo}: ${e.message}`);
+      missing += 1;
       return { runs: [], more: false };
     }
   });
   const failed = results.find((r) => r.status === "rejected");
   const done = results.filter((r) => r.status === "fulfilled");
   if (!done.length && failed) throw failed.reason;
+  // One 404 is a repository without Actions; all of them is a server that can't list runs.
+  if (repos.length && missing === repos.length) throw new Error("404 from every repository: no Actions runs to read");
   return {
     builds: done.flatMap((r) => r.value.runs),
     more: done.some((r) => r.value.more),
@@ -28,7 +32,7 @@ export function repoList(fixed, lookup) {
   let repos = null;
   let at = 0;
   return async () => {
-    if (Array.isArray(fixed) && fixed.length) return fixed;
+    if (Array.isArray(fixed)) return fixed;
     if (!repos || Date.now() - at > 300000) {
       repos = await lookup();
       at = Date.now();

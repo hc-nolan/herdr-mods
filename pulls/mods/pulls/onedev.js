@@ -4,12 +4,19 @@ import { getJson, todLogin, trimSlash } from "./forge.js";
 
 export function onedev(io, options = {}) {
   let auth = null;
+  // Kept when a rejected token clears `auth`, so the "open" button still works.
+  let site = trimSlash(options.web);
+  const signIn = async () => {
+    auth ??= await todLogin(io, options);
+    if (auth) site = auth.web;
+    return auth;
+  };
   let projects = new Map();
   let users = new Map();
   let metaAt = 0;
 
   const get = async (path, params) => {
-    const login = (auth ??= await todLogin(io, options));
+    const login = await signIn();
     if (!login) throw new Error("No OneDev config");
     try {
       return await getJson(io, `${login.api}${path}`, params, `Bearer ${login.token}`);
@@ -41,13 +48,11 @@ export function onedev(io, options = {}) {
     label: "OneDev",
     interval: 15000,
     async available() {
-      auth ??= await todLogin(io, options);
-      return !!auth;
+      return !!(await signIn());
     },
-    home: () => auth?.web ?? trimSlash(options.web),
+    home: () => site,
     async list(status, limit) {
-      auth ??= await todLogin(io, options);
-      if (!auth) throw new Error("No OneDev config");
+      if (!(await signIn())) throw new Error("No OneDev config");
       const { web } = auth;
       const data = await get("/pulls", [["query", status], ["offset", 0], ["count", limit]]);
       const found = Array.isArray(data) ? data : [];

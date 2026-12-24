@@ -1,39 +1,90 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { folderRows, tabsOf, tabTitle } from "./folders.js";
-import { folderKey } from "./tree.js";
+import { treeRows, tabsOf, tabTitle, folderKey, rootEntry, rootPath } from "./folders.js";
 
 const homes = { "": "/home/u" };
 const tab = (id, folder, extra = {}) => ({ id, space: "s", machine: null, folder, status: null, active: false, ...extra });
-const shape = (rows) => rows.map((r) => `${r.depth}:${r.type === "tab" ? r.id : r.label}`);
+const dir = (name) => ({ name, dir: true });
+const file = (name) => ({ name, dir: false });
+const listings = (folders, machine = null) => new Map(Object.entries(folders)
+  .map(([path, entries]) => [folderKey(machine, path), entries === null ? { entries: [], missing: true } : { entries }]));
+const shape = (rows) => rows.filter((r) => r.type !== "note")
+  .map((r) => `${r.depth}:${r.type === "tab" ? r.id : r.type === "file" ? r.name : r.label}`);
+const build = (tabs, options) => treeRows(tabs, { homes, ...options });
 
-test("tabs sit under their folder, with shared parents made up", () => {
-  const rows = folderRows([tab("a", "/home/u/r/dev/a"), tab("b", "/home/u/r/dev/b"), tab("m", "/home/u/r/gh/x/m")], { homes });
-  assert.deepEqual(shape(rows), ["0:dev", "1:a", "2:a", "1:b", "2:b", "0:m", "1:m"]);
+test("a root shows with no terminals, without its files or folders", () => {
+  const { rows, wanted } = build([], { listings: listings({ "/home/u": [file("z.md"), dir("a")] }) });
+  assert.deepEqual(shape(rows), ["0:~"]);
+  assert.deepEqual([...wanted], [folderKey(null, "/home/u")]);
 });
 
-test("a parent with tabs of its own lists them before its folders", () => {
-  const rows = folderRows([tab("sub", "/home/u/r/a"), tab("top", "/home/u/r")], { homes });
-  assert.deepEqual(shape(rows), ["0:r", "1:top", "1:a", "2:sub"]);
+test("files show on request where a terminal is, hidden ones out", () => {
+  const list = listings({ "/home/u": [file("z.md"), dir("b"), dir(".config"), dir("a"), file(".rc")] });
+  const here = [tab("t", "/home/u")];
+  const closed = build(here, { listings: list }).rows;
+  assert.deepEqual(closed.slice(2).map((r) => [r.type, r.count, r.folded]), [["files", 1, true]]);
+  const open = { [closed.at(-1).id]: true };
+  assert.deepEqual(shape(build(here, { listings: list, open }).rows.filter((r) => r.type !== "files")), ["0:~", "1:t", "1:z.md"]);
+  assert.deepEqual(shape(build(here, { listings: list, open, hidden: true }).rows.filter((r) => r.type !== "files")),
+    ["0:~", "1:t", "1:.rc", "1:z.md"]);
 });
 
-test("folding hides what's inside but keeps its status and selection", () => {
-  const tabs = [tab("a", "/home/u/r/a", { status: "blocked" }), tab("b", "/home/u/r/b", { active: true }), tab("z", "/home/u/z")];
-  const rows = folderRows(tabs, { homes, folded: new Set([folderKey(null, "/home/u/r")]) });
-  assert.deepEqual(shape(rows), ["0:r", "0:z", "1:z"]);
-  assert.equal(rows[0].status, "blocked");
-  assert.equal(rows[0].active, true);
+test("a folder that couldn't be listed says so", () => {
+  const list = new Map([[folderKey(null, "/home/u"), { entries: [], failed: true }]]);
+  const { rows } = build([tab("t", "/home/u")], { listings: list });
+  assert.equal(rows.at(-1).text, "Couldn't list files");
 });
 
-test("pinned folders stay with no tabs", () => {
-  assert.deepEqual(shape(folderRows([], { homes, pins: [folderKey(null, "/home/u/r/a")] })), ["0:a"]);
+test("the way to a terminal opens, listed or not, through hidden folders", () => {
+  const { rows, wanted } = build([tab("t", "/home/u/.config/app")], { listings: listings({ "/home/u": [] }) });
+  assert.deepEqual(shape(rows), ["0:~", "1:.config", "2:app", "3:t"]);
+  assert.ok(wanted.has(folderKey(null, "/home/u/.config/app")));
 });
 
-test("worktrees sit under their checkout; tabs without a folder go last", () => {
-  const git = { [folderKey(null, "/home/u/app")]: { repo: "app" },
-    [folderKey(null, "/home/u/app.wt/1")]: { repo: "app", linked: true } };
-  const rows = folderRows([tab("mod", ""), tab("w", "/home/u/app.wt/1"), tab("main", "/home/u/app")], { homes, git });
-  assert.deepEqual(shape(rows), ["0:app", "1:main", "1:1", "2:w", "0:Other", "1:mod"]);
+test("a folder the person closed stays closed and keeps status and selection", () => {
+  const tabs = [tab("t", "/home/u/a/b", { status: "blocked", active: true })];
+  const open = { [JSON.stringify([null, "/home/u", "/home/u/a"])]: false };
+  const { rows } = build(tabs, { open });
+  assert.deepEqual(shape(rows), ["0:~", "1:a"]);
+  assert.deepEqual([rows[1].status, rows[1].active, rows[1].count], ["blocked", true, 1]);
+});
+
+test("a root inside another has the terminals", () => {
+  const list = listings({ "/home/u": [dir("repos")], "/home/u/repos": [dir("x")] });
+  const { rows } = build([tab("t", "/home/u/repos/x")], { roots: ["~", "~/repos"], listings: list });
+  assert.deepEqual(shape(rows), ["0:~", "0:~/repos", "1:x", "2:t"]);
+});
+
+test("folders outside every root show while they have a terminal", () => {
+  const tabs = [tab("a", "/srv/app"), tab("b", "/srv/app/sub"), tab("c", "/opt")];
+  const { rows } = build(tabs, {});
+  assert.deepEqual(shape(rows), ["0:~", "0:/opt", "1:c", "0:/srv/app", "1:a", "1:sub", "2:b"]);
+});
+
+test("a terminal above home doesn't swallow other folders", () => {
+  const { rows } = build([tab("top", "/"), tab("s", "/srv")], { roots: [] });
+  assert.deepEqual(shape(rows), ["0:/", "1:top", "0:/srv", "1:s"]);
+});
+
+test("a missing root is hidden unless a terminal is there", () => {
+  const list = listings({ "/home/u/gone": null });
+  const gone = build([], { roots: ["~/gone"], listings: list });
+  assert.deepEqual(shape(gone.rows), []);
+  assert.deepEqual([...gone.wanted], [folderKey(null, "/home/u/gone")]);
+  assert.deepEqual(shape(build([tab("t", "/home/u/gone")], { roots: ["~/gone"], listings: list }).rows), ["0:~/gone", "1:t"]);
+});
+
+test("machines don't mix, and tabs without a folder go last", () => {
+  const { rows } = build([tab("mod", ""), tab("r", "/h/r/p", { machine: "m" })],
+    { machines: [null, "m"], homes: { "": "/home/u", m: "/h/r" } });
+  assert.deepEqual(shape(rows), ["0:~", "0:Other", "1:mod", "0:~", "1:p", "2:r"]);
+});
+
+test("roots are kept relative to home", () => {
+  assert.equal(rootEntry("/home/u/repos", "/home/u"), "~/repos");
+  assert.equal(rootEntry("/home/user2", "/home/u"), "/home/user2");
+  assert.equal(rootPath("~", "/home/u"), "/home/u");
+  assert.equal(rootPath("~/x", null), null);
 });
 
 test("a tab takes its first terminal's folder", () => {
@@ -48,15 +99,6 @@ test("a shell's folder title gives way to the program's name", () => {
   const program = { name: "zsh", key: "shell" };
   assert.equal(tabTitle({ name: "1" }, { title: "u@dev:~/r", program }), "zsh");
   assert.equal(tabTitle({ name: "api", named: true }, { title: "x", program }), "api");
-});
-
-test("the shown tab's folder is marked, folded or not, at any depth", () => {
-  const tabs = [tab("a", "/home/u/r/dev/a", { active: true }), tab("b", "/home/u/r/dev/b"), tab("top", "/home/u/r")];
-  const here = (folded) => folderRows(tabs, { homes, folded: new Set(folded) })
-    .filter((r) => r.here).map((r) => r.label);
-  assert.deepEqual(here([]), ["a"]);
-  assert.deepEqual(here([folderKey(null, "/home/u/r/dev")]), ["dev"]);
-  assert.deepEqual(here([folderKey(null, "/home/u/r")]), ["r"]);
 });
 
 test("status marks and paths don't name a tab", () => {

@@ -2,7 +2,7 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { closeOverlay, machines, openOverlay, props, run, setShared, shared, spaces } from "herdr";
-import { coreMachines, folderColor, newTabIn, PALETTE, markFill } from "./spaces.js";
+import { coreMachines, folderColor, newTabIn, PALETTE, markFill, roots } from "./spaces.js";
 
 export function formatShortcut(keys, mac) {
   const labels = mac
@@ -65,7 +65,7 @@ export class SidebarMenu {
     if (options.menu === "machines") {
       this.scroll = ScrollHandle.new();
       cx.spawn(async cx => {
-        try { this.coreMachines = await coreMachines(); cx.notify(); } catch {}
+        try { this.coreMachines = (await coreMachines())?.filter(m => !m.temporary); cx.notify(); } catch {}
       });
     }
   }
@@ -93,11 +93,19 @@ export class SidebarMenu {
   }
 
   folderItems() {
-    const { key, spaces: near } = this.options;
+    const { key, spaces: near, tabs, root, entry } = this.options;
     const [machine, folder] = JSON.parse(key);
     return [
-      { label: "New tab here", icon: "plus", action: () => { closeOverlay(props().overlay); newTabIn(machine, folder, near); } },
+      { label: "New terminal here", icon: "plus", action: () => { closeOverlay(props().overlay); newTabIn(machine, folder, near); } },
+      { label: root ? "Remove root" : "Add as root", icon: root ? "pin-off" : "pin", action: () => {
+        // A root kept in another form ("/home/u" for "~") goes too.
+        const rest = roots().filter(r => r !== entry && r !== folder);
+        setShared("folder.roots", root ? rest : [...rest, entry]);
+        closeOverlay(props().overlay);
+      } },
       { label: "Color", icon: "circle-check", action: () => { this.colors = !this.colors; this.colorAt = -1; } },
+      ...(tabs.length ? [{ label: tabs.length === 1 ? "Close terminal" : "Close terminals", icon: "x", separated: true,
+        action: () => { closeOverlay(props().overlay); for (const id of tabs) run("tab.close", { id }); } }] : []),
     ];
   }
 

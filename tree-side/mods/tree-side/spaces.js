@@ -1,14 +1,15 @@
 // Modified from Herdr's sheet-side mod (Apache-2.0). See NOTICE.
-// Herdr's shipped sheet-side spaces list, turned into a folder tree of tabs: each
-// tab is listed under the folder its terminal is in now (folders.js), folders nest
-// by path (tree.js) and fold. Herdr's spaces stay underneath, unseen. Grouped by
-// machine when more than one is known. Click a folder to fold it, a tab to show it;
-// right-click either for its menu.
+// Herdr's shipped sheet-side spaces list, turned into a file tree with a terminal's
+// tab listed under the folder it is in now (folders.js). Herdr's spaces stay
+// underneath, unseen. Grouped by machine when more than one is known. Click a
+// folder to open it, a file to edit it, a tab to show it; right-click a folder or
+// a tab for its menu.
 
 import { div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { spaces, machines, panes, run, openOverlay, exec, hc, shared, setShared, watchFolder, window, checking, layoutOptions, home } from "herdr";
-import { folderRows, tabsOf } from "./folders.js";
+import { DEFAULT_ROOTS, dirname, folderKey, rootEntry, rootPath, tabsOf, treeRows } from "./folders.js";
+import { editorArgv, listFolders } from "./files.js";
 
 const RAIL_CELL = 32;
 const INDENT = 14;
@@ -33,6 +34,8 @@ const FALLBACK = 60000;
 // run out of the app's open files (256 when started from the Dock on macOS) or
 // past a machine core's 16 running execs, and those spaces wait for FALLBACK.
 const AT_ONCE = 6;
+// How old an open folder's listing may get, here and on another machine.
+const RELIST = 5000, RELIST_REMOTE = 15000;
 
 // Both runs, finished: a place isn't done while one of its runs still holds a slot.
 async function both(a, b) {
@@ -86,13 +89,16 @@ function tone(t, status) {
 
 export async function coreMachines() {
   const result = await hc(["machine", "ls", "--json"]);
-  return result.code === 0 ? (JSON.parse(result.stdout).machines ?? []).filter(m => !m.temporary) : null;
+  return result.code === 0 ? JSON.parse(result.stdout).machines ?? [] : null;
 }
 
 export class SpaceList {
   constructor(cx, persist) {
     this.persist = persist;
-    this.git = {}; // folder key -> { name, branch, ahead, behind, repo, linked }, null: not a repo
+    this.git = {}; // folder key -> { name, branch, ahead, behind, repo }, null: not a repo
+    this.listings = new Map(); // folder key -> { entries, missing, limited, at }
+    this.wanted = new Set(); // folder keys the last render needs listed
+    this.listing = new Set(); // machines being listed
     this.checked = {}; // folder key -> when it was last looked at
     this.unsure = new Set(); // folders git couldn't answer for (a machine away)
     this.pending = new Set(); // folders to look at next
@@ -108,6 +114,8 @@ export class SpaceList {
     this.opening = {}; // folder key -> when a terminal was last asked for there
     this.activeAt = -1; // the shown tab's place among the list's children (headers and rows), -1 when not drawn
     this.machines = [];
+    this.allMachines = []; // with the temporary ones, which have no header of their own
+    this.homeAfter = {}; // machine -> when to ask for its home folder again
     this.machinesLoaded = false;
     this.homes = { "": home() }; // machine ("" for this one) -> home folder
     try {
@@ -116,7 +124,8 @@ export class SpaceList {
       for (const state of Object.values(this.reconnecting)) state.busy = false;
     } catch { this.reconnecting = {}; }
     try { this.folded = new Set(JSON.parse(localStorage.getItem("machines.folded") ?? "[]")); } catch { this.folded = new Set(); }
-    try { this.shut = new Set(JSON.parse(localStorage.getItem("folders.folded") ?? "[]")); } catch { this.shut = new Set(); }
+    try { this.open = JSON.parse(localStorage.getItem("tree.open") ?? "{}"); } catch { this.open = {}; }
+    if (!this.open || typeof this.open !== "object") this.open = {};
     if (checking()) return;
     this.refreshMachines(cx);
     cx.timer.every(15000, cx => { if (window()?.visible) this.refreshMachines(cx); });
@@ -131,20 +140,64 @@ export class SpaceList {
   checkNew(cx) {
     const sp = spaces(), ms = machines();
     for (const s of sp) if (s.machine) this.findHome(s.machine, cx);
+    for (const m of this.allMachines) if (m.state === "connected") this.findHome(m.name, cx);
     const ps = panes(), tabs = tabsOf(sp, ps);
     const due = this.due(Date.now(), ps, tabs, ms);
     if (due.size) this.refreshGit(due, cx);
     if (tabs.some(tab => !this.shown.has(tab.id))) cx.notify();
+    this.list(Date.now(), cx);
+  }
+
+  // Lists what the tree shows and hasn't, or has for a while: one run per machine.
+  list(now, cx) {
+    const active = window()?.active;
+    const due = new Map();
+    for (const key of this.wanted) {
+      const [machine, path] = JSON.parse(key);
+      if (machine && this.allMachines.find(m => m.name === machine)?.state !== "connected") continue;
+      const had = this.listings.get(key);
+      if (had && !(active && now - had.at > (machine ? RELIST_REMOTE : RELIST))) continue;
+      if (!due.has(machine)) due.set(machine, []);
+      due.get(machine).push(path);
+    }
+    for (const [machine, paths] of due) {
+      if (this.listing.has(machine)) continue;
+      this.listing.add(machine);
+      cx.spawn(async cx => {
+        try {
+          const found = await listFolders(paths, machine);
+          let changed = false;
+          for (const [path, listing] of found) {
+            const key = folderKey(machine, path);
+            const { at, ...had } = this.listings.get(key) ?? {};
+            changed ||= JSON.stringify(had) !== JSON.stringify(listing);
+            this.listings.set(key, { ...listing, at: Date.now() });
+          }
+          if (changed) cx.notify();
+        } catch {
+          // Couldn't ask: keep what it showed, say so where it showed nothing, look again later.
+          for (const path of paths) {
+            const key = folderKey(machine, path);
+            this.listings.set(key, { ...(this.listings.get(key) ?? { entries: [], failed: true }), at: Date.now() });
+          }
+          cx.notify();
+        } finally {
+          this.listing.delete(machine);
+        }
+      });
+    }
   }
 
   findHome(machine, cx) {
-    if (machine in this.homes) return;
+    if (machine in this.homes || Date.now() < this.homeAfter[machine]) return;
     this.homes[machine] = null;
     cx.spawn(async cx => {
       try {
         const r = await exec("sh", ["-c", 'printf %s "$HOME"'], { on: machine });
-        if (r.code === 0) { this.homes[machine] = r.stdout; cx.notify(); }
-      } catch { delete this.homes[machine]; }
+        if (r.code === 0 && r.stdout) { this.homes[machine] = r.stdout; cx.notify(); return; }
+      } catch {}
+      delete this.homes[machine];
+      this.homeAfter[machine] = Date.now() + RELIST_REMOTE;
     });
   }
 
@@ -156,7 +209,12 @@ export class SpaceList {
     const keyOf = (machine, cwd) => JSON.stringify([machine, cwd]);
     const placeByKey = new Map();
     for (const t of tabs) if (t.folder) placeByKey.set(keyOf(t.machine, t.folder), t.machine);
-    for (const k of shared("folder.pins") ?? []) placeByKey.set(k, JSON.parse(k)[0]);
+    for (const machine of [null, ...ms.map(m => m.name).filter(Boolean)]) {
+      for (const root of roots()) {
+        const path = rootPath(root, this.homes[machine ?? ""]);
+        if (path) placeByKey.set(folderKey(machine, path), machine);
+      }
+    }
     const keys = new Set(placeByKey.keys());
     for (const k of Object.keys(this.git)) if (!keys.has(k)) {
       delete this.git[k];
@@ -177,7 +235,11 @@ export class SpaceList {
       at[p.pane] = key;
       if (this.at[p.pane] && this.at[p.pane] !== key && keys.has(key)) due.add(key);
       busy[p.pane] = p.status === "working" || !(p.program?.shell || p.program?.agent);
-      if (this.busy[p.pane] && !busy[p.pane]) this.sameRepo(key, keys).forEach((k) => due.add(k));
+      if (this.busy[p.pane] && !busy[p.pane]) {
+        this.sameRepo(key, keys).forEach((k) => due.add(k));
+        // It may have made or removed files.
+        for (const listing of this.listings.values()) listing.at = 0;
+      }
     }
     this.at = at;
     this.busy = busy;
@@ -207,7 +269,8 @@ export class SpaceList {
       try {
         const known = await coreMachines();
         if (known) {
-          this.machines = known;
+          this.allMachines = known;
+          this.machines = known.filter(m => !m.temporary);
           this.machinesLoaded = true;
           // Another version may have re-paired the machine while this store was inactive.
           let repaired = false;
@@ -310,15 +373,15 @@ export class SpaceList {
         } else this.git[key] = null;
         return;
       }
-      // The repo's own .git folder names it; a worktree's top differs from it.
-      const top = r.stdout.replace(/\n$/, ""), repo = common.stdout.replace(/\n$/, "");
+      // The repo's own .git folder names it.
+      const repo = common.stdout.replace(/\n$/, "");
       const [branch, counts] = await both(
         exec("git", ["symbolic-ref", "-q", "HEAD"], { cwd, on }),
         exec("git", ["rev-list", "--left-right", "--count", "HEAD...@{upstream}"], { cwd, on }),
       );
       const name = repoName(repo);
       const [ahead, behind] = counts.code === 0 ? counts.stdout.trim().split(/\s+/).map(Number) : [0, 0];
-      const info = { name, branch: branch.code === 0 ? branch.stdout.trim().replace(/^refs\/heads\//, "") : "(detached)", ahead, behind, repo: JSON.stringify([on, repo]), linked: repo !== `${top}/.git` };
+      const info = { name, branch: branch.code === 0 ? branch.stdout.trim().replace(/^refs\/heads\//, "") : "(detached)", ahead, behind, repo: JSON.stringify([on, repo]) };
       this.git[key] = info;
       if (!on) this.watch(repo, cx);
     } catch {
@@ -360,9 +423,9 @@ export class SpaceList {
     openOverlay({ mod: "tree-side", kind: "popup", width: 216, height, props });
   }
 
-  toggle(key, cx) {
-    this.shut.has(key) ? this.shut.delete(key) : this.shut.add(key);
-    this.save("folders.folded", [...this.shut]);
+  toggle(r, cx) {
+    this.open[r.id] = r.folded;
+    this.save("tree.open", this.open);
     cx.notify();
   }
 
@@ -374,16 +437,20 @@ export class SpaceList {
 
   // A new terminal in a folder: a tab in a space on its machine, the shown one if it can be.
   newTab(r) {
-    if (Date.now() - (this.opening[r.key] ?? 0) < AGAIN) return;
-    this.opening[r.key] = Date.now();
+    if (this.again(r.id)) return;
     newTabIn(r.machine, r.folder, r.spaces);
-    if (this.shut.delete(r.key)) this.save("folders.folded", [...this.shut]);
+    if (r.folded) { this.open[r.id] = true; this.save("tree.open", this.open); }
   }
 
-  togglePin(key, cx) {
-    const pins = shared("folder.pins") ?? [];
-    setShared("folder.pins", pins.includes(key) ? pins.filter(k => k !== key) : [...pins, key]);
-    cx.notify();
+  openFile(r) {
+    if (this.again(r.id)) return;
+    newTabIn(r.machine, dirname(r.path), [], editorArgv(r.path, layoutOptions().tree_editor));
+  }
+
+  again(id) {
+    if (Date.now() - (this.opening[id] ?? 0) < AGAIN) return true;
+    this.opening[id] = Date.now();
+    return false;
   }
 
   hover(id) {
@@ -406,7 +473,7 @@ export class SpaceList {
   // branch goes when the name already says it (a worktree is named after its branch),
   // and master/main go: nearly every folder is on one. When the row is full, it
   // and the name both start from their text's width and give way in proportion.
-  gitTail(g, tree, name, t) {
+  gitTail(g, name, t) {
     const raw = g.branch ?? "detached";
     const fullName = name.toLowerCase();
     const emoji = EMOJI.exec(name)?.[0];
@@ -416,7 +483,7 @@ export class SpaceList {
       return text === fullName || text === label;
     };
     const branch = same(raw) || raw === "master" || raw === "main" ? "" : raw;
-    const repo = tree || same(g.name) ? "" : g.name;
+    const repo = same(g.name) ? "" : g.name;
     const where = [repo, branch].filter(Boolean).join(" \u00b7 ");
     return h_flex()
       .flex_auto()
@@ -431,26 +498,51 @@ export class SpaceList {
       .when(g.behind > 0, (el) => el.child(div().flex_none().child(`\u2193${g.behind}`)));
   }
 
-  folderRow(r, t, fill, pinned) {
-    const over = this.hovered === r.key;
-    const empty = !r.first;
-    return h_flex().id(`folder-${r.key}`).h(28).flex_none().pl(4 + r.depth * INDENT).pr(6).gap(7).items_center().rounded(7)
+  folderMenu(r) {
+    if (!r.folder) return;
+    const home = this.homes[r.machine ?? ""];
+    this.menu({ menu: "folder", key: r.key, spaces: r.spaces, tabs: r.direct, entry: rootEntry(r.folder, home),
+      root: roots().some(e => rootPath(e, home) === r.folder) }, r.direct.length ? 230 : 199);
+  }
+
+  folderRow(r, t, fill) {
+    const over = this.hovered === r.id;
+    const marked = r.top || r.direct.length > 0;
+    return h_flex().id(`folder-${r.id}`).h(28).flex_none().pl(4 + r.depth * INDENT).pr(6).gap(7).items_center().rounded(7)
       .cursor_pointer().when(r.active, el => el.bg(t.selected)).when(!r.active, el => el.hover(s => s.bg(t.hover)))
       .tooltip(r.folder || "Tabs with no folder")
-      .on_hover(this.hover(r.key))
-      .on_click((_e, cx) => empty ? this.newTab(r) : this.toggle(r.key, cx))
-      .on_mouse_down("right", () => { if (r.folder) this.menu({ menu: "folder", key: r.key, spaces: r.spaces }, 190); })
-      .child(svg(`mods/workspace-chrome/chevron-${r.folded ? "right" : "down"}.svg`).size(11).flex_none().text_color(t.dim)
-        .when(empty, el => el.opacity(0)))
-      .child(r.tree ? svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim)
-        : lettersOn() ? letterMark(r.label, fill, 18, 10.5)
+      .on_hover(this.hover(r.id))
+      .on_click((_e, cx) => this.toggle(r, cx))
+      .on_mouse_down("right", () => this.folderMenu(r))
+      .child(svg(`mods/workspace-chrome/chevron-${r.folded ? "right" : "down"}.svg`).size(11).flex_none().text_color(t.dim))
+      .child(!marked ? svg("mods/workspace-chrome/folder.svg").size(13).flex_none().text_color(t.dim)
+        : lettersOn() ? letterMark(r.label.replace(/^~\//, ""), fill, 18, 10.5)
         : h_flex().w(11).flex_none().justify_center().child(div().size(9).rounded(3).bg(fill)))
-      .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(empty ? t.dim : t.muted).font_medium().child(r.label))
-      .child(r.g ? this.gitTail(r.g, r.tree, r.label, t) : div().flex_1())
+      .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(t.muted).when(marked, el => el.font_medium()).child(r.label))
+      .child(r.g ? this.gitTail(r.g, r.label, t) : div().flex_1())
       .when(r.folded && Boolean(r.status) && r.status !== "idle", el => el.child(div().flex_none().text_size(10).text_color(tone(t, r.status)).child("\u25cf")))
       .when(over && Boolean(r.folder), el => el
-        .child(this.button(`folder-pin-${r.key}`, pinned ? "pin-off" : "pin", pinned ? "Unpin" : "Keep this folder when its tabs close", t, cx => this.togglePin(r.key, cx)))
-        .child(this.button(`folder-new-${r.key}`, "plus", "New tab here", t, () => this.newTab(r))));
+        .child(this.button(`folder-new-${r.id}`, "plus", "New terminal here", t, () => this.newTab(r))));
+  }
+
+  fileRow(r, t) {
+    return h_flex().id(`file-${r.id}`).h(28).flex_none().pl(4 + r.depth * INDENT).pr(6).gap(7).items_center().rounded(7)
+      .cursor_pointer().hover(s => s.bg(t.hover)).tooltip(r.path)
+      .on_click(() => this.openFile(r))
+      .child(div().w(11).flex_none())
+      .child(svg("mods/workspace-chrome/file-text.svg").size(13).flex_none().text_color(t.dim))
+      .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(r.name));
+  }
+
+  filesRow(r, t) {
+    return h_flex().id(r.id).h(24).flex_none().pl(22 + r.depth * INDENT).items_center().rounded(7)
+      .cursor_pointer().text_size(11.5).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
+      .on_click((_e, cx) => this.toggle(r, cx))
+      .child(r.folded ? `Show ${r.count} ${r.count === 1 ? "file" : "files"}` : "Hide files");
+  }
+
+  noteRow(r, t) {
+    return h_flex().id(r.id).h(24).flex_none().pl(22 + r.depth * INDENT).items_center().text_size(11.5).text_color(t.dim).child(r.text);
   }
 
   tabRow(r, t) {
@@ -473,7 +565,7 @@ export class SpaceList {
 
   compact(r, t, fill) {
     return railCell(h_flex()
-      .id(`folder-${r.key}`)
+      .id(`folder-${r.id}`)
       .relative()
       .w(RAIL_CELL)
       .h(26)
@@ -483,30 +575,35 @@ export class SpaceList {
       .when(r.here, (el) => el.bg(t.selected))
       .when(!r.here, (el) => el.hover((s) => s.bg(t.hover)))
       .on_click(() => r.first ? this.select(r.first) : this.newTab(r))
-      .on_mouse_down("right", () => { if (r.folder) this.menu({ menu: "folder", key: r.key, spaces: r.spaces }, 190); })
+      .on_mouse_down("right", () => this.folderMenu(r))
       .tooltip(r.folder || r.label)
-      .child(r.tree ? svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim)
-        : lettersOn() ? letterMark(r.label, fill, 18, 10.5) : div().size(12).rounded(4).bg(fill))
+      .child(lettersOn() ? letterMark(r.label.replace(/^~\//, ""), fill, 18, 10.5) : div().size(12).rounded(4).bg(fill))
       .child(div().absolute().right(2).text_size(10).text_color(tone(t, r.status)).child(glyph(r.status))));
   }
 
   // The rows, under a header per machine once one isn't this computer.
   grouped(t, collapsed, sp, ms) {
     const colors = shared("folder.colors") ?? {};
-    const pins = shared("folder.pins") ?? [];
-    const rows = folderRows(tabsOf(sp, panes()).filter(tab => this.arrived(tab)), { pins, git: this.git, homes: this.homes, folded: this.shut });
+    const tabs = tabsOf(sp, panes()).filter(tab => this.arrived(tab));
+    const remote = [...new Set([...tabs.map(tab => tab.machine).filter(Boolean), ...this.machines.map(m => m.name), ...Object.keys(this.reconnecting)])].sort();
+    const { rows, wanted } = treeRows(tabs, { machines: [null, ...remote], roots: roots(), listings: this.listings,
+      homes: this.homes, git: this.git, open: this.open, hidden: layoutOptions().tree_hidden === "show" });
+    this.wanted = wanted;
     const draw = r => {
       if (r.type === "tab") return collapsed ? null : this.tabRow(r, t);
+      if (r.type === "file") return this.fileRow(r, t);
+      if (r.type === "note") return this.noteRow(r, t);
+      if (r.type === "files") return this.filesRow(r, t);
       const fill = markFill(t, folderColor(r.key, colors));
-      return collapsed ? this.compact(r, t, fill) : this.folderRow(r, t, fill, pins.includes(r.key));
+      return collapsed ? this.compact(r, t, fill) : this.folderRow(r, t, fill);
     };
     const shownHere = (r) => collapsed ? r.here : r.active;
-    const shown = (list) => list.filter(r => !collapsed || r.type === "folder");
+    // The rail has room only for top folders and those with a terminal.
+    const shown = (list) => list.filter(r => !collapsed || (r.type === "folder" && (r.top || r.direct.length > 0 || (r.folded && r.count > 0))));
     // Where the shown tab's row lands among the children this returns: the list scrolls by its direct
     // children, and machine headers, login notes and loading rows count too.
     this.activeAt = -1;
     let before = 0;
-    const remote = [...new Set([...rows.map(r => r.machine).filter(Boolean), ...this.machines.map(m => m.name), ...Object.keys(this.reconnecting)])].sort();
     const loading = m => {
       const layout = ms.find(k => k.name === m)?.layout;
       return layout === "loading" || (!layout && this.machines.some(k => k.name === m && k.state === "connected"));
@@ -521,7 +618,7 @@ export class SpaceList {
     return machineNames.flatMap((m) => {
       const mine = shown(rows).filter((r) => r.machine === m);
       const repair = this.reconnecting[m];
-      const machine = this.machines.find(k => k.name === m) ?? repair?.machine;
+      const machine = this.allMachines.find(k => k.name === m) ?? repair?.machine;
       const connected = !m || machine?.state === "connected";
       const rebuilt = this.rebuilt(machine) || !!repair;
       const login = machine?.state === "needs_login" ? `hc machine login ${m}` : null;
@@ -558,10 +655,10 @@ export class SpaceList {
       const empty = h_flex().id(`machine-new-${m ?? "local"}`).h(28).flex_none().px(collapsed ? 0 : 8).gap(7).items_center().rounded(7)
         .text_size(12).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
         .on_click(() => run("space.new", { machine: m ?? "" }))
-        .when(collapsed, el => el.w(RAIL_CELL).rounded(6).justify_center().tooltip(`New space on ${m ?? "this computer"}`)
+        .when(collapsed, el => el.w(RAIL_CELL).rounded(6).justify_center().tooltip(`New terminal on ${m ?? "this computer"}`)
           .child(h_flex().size(18).rounded(5).border_1().border_color(t.dim).items_center().justify_center()
             .child(svg("mods/workspace-chrome/plus.svg").size(10))))
-        .when(!collapsed, el => el.child(svg("mods/workspace-chrome/plus.svg").size(12)).child("New space there"));
+        .when(!collapsed, el => el.child(svg("mods/workspace-chrome/plus.svg").size(12)).child("New terminal there"));
       if (!collapsed && rebuilt) { before += 1; return [head]; }
       const cell = collapsed ? railCell : (el) => el;
       const guidance = !collapsed && login ? [v_flex().px(8).pb(6).gap(3).flex_none()
@@ -585,10 +682,13 @@ export class SpaceList {
   }
 }
 
-export function newTabIn(machine, folder, near = []) {
+export function newTabIn(machine, folder, near = [], argv) {
   const on = spaces().filter(s => (s.machine ?? null) === machine);
   const space = on.find(s => s.active) ?? on.find(s => near.includes(s.id)) ?? on[0];
-  if (!space) { run("space.new", { machine: machine ?? "", folder }); return; }
+  const terminal = argv ? { folder, argv } : { folder };
+  if (!space) { run("space.new", { machine: machine ?? "", ...terminal }); return; }
   if (!space.active) run("space.select", { id: space.id });
-  run("tab.new", { space: space.id, folder });
+  run("tab.new", { space: space.id, ...terminal });
 }
+
+export const roots = () => shared("folder.roots") ?? DEFAULT_ROOTS;

@@ -87,6 +87,7 @@ export default class Pulls extends View {
     this.loads = {};
     this.seqs = {};
     this.started = {};
+    this.detectSeq = 0;
     this.allPulls = [];
     this.pulls = [];
     this.updatedAt = null;
@@ -112,8 +113,15 @@ export default class Pulls extends View {
       if ((ticks * 15000) % 60000 === 0) cx.spawn((cx) => this.detect(cx));
       for (const source of this.sources) {
         if ((ticks * 15000) % this.provider(source).interval !== 0) continue;
-        // A slow forge is waited for; one silent for two minutes is asked again.
-        if (Date.now() - (this.started[source] ?? 0) > 120000) this.refresh(source, cx);
+        // A slow forge is waited for; one silent for two minutes is said to be, and asked again.
+        const since = this.started[source];
+        if (since && Date.now() - since <= 120000) continue;
+        if (since) {
+          this.loads[source] = { ...this.loads[source], loading: false, error: "No answer for two minutes" };
+          this.collect();
+          cx.notify();
+        }
+        this.refresh(source, cx);
       }
     });
     cx.spawn((cx) => this.detect(cx));
@@ -128,7 +136,9 @@ export default class Pulls extends View {
 
   /** Which forges are set up. One that appears is loaded; one that goes away is dropped. */
   async detect(cx) {
+    const seq = ++this.detectSeq;
     const up = await Promise.all(this.providers.map((p) => p.available().catch(() => false)));
+    if (seq !== this.detectSeq) return;
     const sources = this.providers.filter((_, i) => up[i]).map((p) => p.id);
     const added = sources.filter((s) => !this.sources.includes(s));
     const changed = added.length > 0 || sources.length !== this.sources.length;
@@ -147,6 +157,14 @@ export default class Pulls extends View {
 
   provider(source) {
     return this.providers.find((p) => p.id === source);
+  }
+
+  setupHint() {
+    const ways = { onedev: "`tod`", github: "`gh auth login`", forgejo: "`tea login add`" };
+    const list = this.providers.map((p) => ways[p.id]);
+    if (!list.length) return "`sources` names no forge this mod knows.";
+    const last = list.pop();
+    return `No forge is set up. Sign in with ${list.length ? `${list.join(", ")} or ` : ""}${last}.`;
   }
 
   async reload(source, cx) {
@@ -346,7 +364,7 @@ export default class Pulls extends View {
           this.toggleSearch(cx),
         ),
       )
-      .child(this.renderFilter(t, cx));
+      .when(this.sources.length > 0, (el) => el.child(this.renderFilter(t, cx)));
   }
 
   inputView(t) {
@@ -603,7 +621,7 @@ export default class Pulls extends View {
     }
     let empty;
     if (!this.detected) empty = "Loading pull requests…";
-    else if (!this.sources.length) empty = "No forge is set up. Sign in with `tod`, `gh auth login` or `tea login add`.";
+    else if (!this.sources.length) empty = this.setupHint();
     else if (waiting.length) empty = "Loading pull requests…";
     else if (this.search.trim() || this.projectFilter) empty = "No pulls match these filters.";
     else if (failed.length === shown.length) return body;

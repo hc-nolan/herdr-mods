@@ -72,7 +72,7 @@ export function github(io, options = {}) {
     id: "github",
     label: "GitHub",
     // Each refresh is a request per repository, against an hourly limit.
-    interval: 60000,
+    interval: 120000,
     available: () => ghAvailable(io),
     home: () => "https://github.com",
     async list(filter, limit) {

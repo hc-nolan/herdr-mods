@@ -41,7 +41,8 @@ From 700px wide, rows also show the author.
 - Only forges that are set up appear. One signed into later shows within a
   minute, or on refresh.
 - It refreshes while visible: OneDev every 10s, Forgejo every 30s, GitHub every
-  60s.
+  2 minutes. A forge silent for two minutes shows an error. The Failed tab also
+  loads recent builds, to tell which failures were run again.
 - A forge that fails shows a red "GitHub: …" banner with Retry; the others still
   list. Other messages: "Loading builds…", "No forge is set up. …", "No builds
   yet.", "No builds match these filters.", "No failed builds."

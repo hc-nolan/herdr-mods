@@ -8,6 +8,8 @@ in. Derived from Herdr's `sheet-side`, with folder listing from its `files` mod.
   under them show; a folder that has a terminal itself also has a row
   that shows or hides its files. Right-click a folder to add or remove a
   root.
+- Files in a git repo are marked `M` (changed), `A` (new), `D` (deleted) or
+  `U` (conflict).
 - Click a folder to open it, a file to edit it in a new tab, a tab to show it.
   A tab moves when you `cd`. The way to a terminal stays open until you close it.
 - Hover a folder for a new terminal there. Right-click it for that, its color,
@@ -21,7 +23,8 @@ layout to change them.
 Herdr's spaces still exist underneath, and the top tab bar still shows only the
 current one's tabs.
 
-Needs `sh` on each machine, and `git` for branch information.
+Needs `sh` on each machine, and `git` for branch information
+and file marks.
 
 ## Install
 

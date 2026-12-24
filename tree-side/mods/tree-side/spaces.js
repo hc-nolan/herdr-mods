@@ -9,7 +9,8 @@ import { div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { spaces, machines, panes, run, openOverlay, exec, hc, shared, setShared, watchFolder, window, checking, layoutOptions, home } from "herdr";
 import { DEFAULT_ROOTS, dirname, folderKey, rootEntry, rootPath, tabsOf, treeRows } from "./folders.js";
-import { editorArgv, listFolders } from "./files.js";
+import { editorArgv, gitStatus, listFolders } from "./files.js";
+import { Marks } from "./marks.js";
 
 const RAIL_CELL = 32;
 const INDENT = 14;
@@ -99,6 +100,8 @@ export class SpaceList {
     this.listings = new Map(); // folder key -> { entries, missing, limited, at }
     this.wanted = new Set(); // folder keys the last render needs listed
     this.listing = new Set(); // machines being listed
+    this.marks = new Marks(gitStatus);
+    this.opened = new Set(); // folder keys the last render wants marks for
     this.checked = {}; // folder key -> when it was last looked at
     this.unsure = new Set(); // folders git couldn't answer for (a machine away)
     this.pending = new Set(); // folders to look at next
@@ -146,6 +149,14 @@ export class SpaceList {
     if (due.size) this.refreshGit(due, cx);
     if (tabs.some(tab => !this.shown.has(tab.id))) cx.notify();
     this.list(Date.now(), cx);
+    this.mark(Date.now(), cx);
+  }
+
+  // git status for the worktrees with an open folder.
+  mark(now, cx) {
+    const runs = this.marks.due({ now, opened: this.opened, git: this.git, active: window()?.active,
+      online: machine => !machine || this.allMachines.find(m => m.name === machine)?.state === "connected" });
+    for (const run of runs) cx.spawn(async cx => { if (await run) cx.notify(); });
   }
 
   // Lists what the tree shows and hasn't, or has for a while: one run per machine.
@@ -239,6 +250,7 @@ export class SpaceList {
         this.sameRepo(key, keys).forEach((k) => due.add(k));
         // It may have made or removed files.
         for (const listing of this.listings.values()) listing.at = 0;
+        this.marks.stale();
       }
     }
     this.at = at;
@@ -381,7 +393,7 @@ export class SpaceList {
       );
       const name = repoName(repo);
       const [ahead, behind] = counts.code === 0 ? counts.stdout.trim().split(/\s+/).map(Number) : [0, 0];
-      const info = { name, branch: branch.code === 0 ? branch.stdout.trim().replace(/^refs\/heads\//, "") : "(detached)", ahead, behind, repo: JSON.stringify([on, repo]) };
+      const info = { name, top: r.stdout.replace(/\n$/, ""), branch: branch.code === 0 ? branch.stdout.trim().replace(/^refs\/heads\//, "") : "(detached)", ahead, behind, repo: JSON.stringify([on, repo]) };
       this.git[key] = info;
       if (!on) this.watch(repo, cx);
     } catch {
@@ -405,6 +417,7 @@ export class SpaceList {
           const keys = Object.keys(this.git).filter((k) => this.git[k]?.repo === mine);
           if (!keys.length) break;
           this.refreshGit(keys, cx);
+          this.marks.stale();
           current = watchFolder(repo);
           this.watching.set(repo, current);
         }
@@ -525,13 +538,16 @@ export class SpaceList {
         .child(this.button(`folder-new-${r.id}`, "plus", "New terminal here", t, () => this.newTab(r))));
   }
 
+  // A deleted file has a row but nothing to open.
   fileRow(r, t) {
     return h_flex().id(`file-${r.id}`).h(28).flex_none().pl(4 + r.depth * INDENT).pr(6).gap(7).items_center().rounded(7)
-      .cursor_pointer().hover(s => s.bg(t.hover)).tooltip(r.path)
-      .on_click(() => this.openFile(r))
+      .tooltip(r.path)
+      .when(!r.gone, el => el.cursor_pointer().hover(s => s.bg(t.hover)).on_click(() => this.openFile(r)))
       .child(div().w(11).flex_none())
       .child(svg("mods/workspace-chrome/file-text.svg").size(13).flex_none().text_color(t.dim))
-      .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(r.name));
+      .child(div().flex_1().min_w(0).truncate().text_color(r.gone ? t.dim : t.muted).child(r.name))
+      .when(Boolean(r.mark), el => el.child(div().flex_none().text_size(11)
+        .text_color(r.mark === "A" ? t.ansi2 : r.mark === "M" ? t.blocked : t.ansi1).child(r.mark)));
   }
 
   filesRow(r, t) {
@@ -586,9 +602,10 @@ export class SpaceList {
     const colors = shared("folder.colors") ?? {};
     const tabs = tabsOf(sp, panes()).filter(tab => this.arrived(tab));
     const remote = [...new Set([...tabs.map(tab => tab.machine).filter(Boolean), ...this.machines.map(m => m.name), ...Object.keys(this.reconnecting)])].sort();
-    const { rows, wanted } = treeRows(tabs, { machines: [null, ...remote], roots: roots(), listings: this.listings,
-      homes: this.homes, git: this.git, open: this.open, hidden: layoutOptions().tree_hidden === "show" });
+    const { rows, wanted, opened } = treeRows(tabs, { machines: [null, ...remote], roots: roots(), listings: this.listings,
+      homes: this.homes, git: this.git, marks: this.marks.byFolder, open: this.open, hidden: layoutOptions().tree_hidden === "show" });
     this.wanted = wanted;
+    this.opened = opened;
     const draw = r => {
       if (r.type === "tab") return collapsed ? null : this.tabRow(r, t);
       if (r.type === "file") return this.fileRow(r, t);

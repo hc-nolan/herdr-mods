@@ -28,6 +28,38 @@ export async function listFolders(paths, on) {
   return parseListing(r.stdout);
 }
 
+// The top of a worktree, then the folders in it: each folder's path inside the
+// worktree (git's words, so a symlinked path still matches), then its status.
+export const STATUS = 'top=$1; shift; for dir; do git -C "$dir" rev-parse --show-prefix || printf "?"; printf "\\0"; done; exec git -C "$top" --no-optional-locks -c core.fsmonitor=false status --porcelain=v1 -z --no-renames --untracked-files=all';
+
+// Folder path -> { file name: "M" | "A" | "D" | "U" }, for the files right in it.
+export function parseStatus(stdout, folders) {
+  const fields = stdout.split("\0");
+  const out = new Map(folders.map((path) => [path, {}]));
+  const at = new Map();
+  folders.forEach((path, i) => {
+    const prefix = fields[i].replace(/\n$/, "");
+    if (!at.has(prefix)) at.set(prefix, []);
+    at.get(prefix).push(out.get(path));
+  });
+  for (const entry of fields.slice(folders.length)) {
+    const xy = entry.slice(0, 2), path = entry.slice(3);
+    const cut = path.lastIndexOf("/") + 1, name = path.slice(cut);
+    if (!name) continue;
+    // Unmerged first: "AA", "DD" and "AU" are conflicts too.
+    const mark = xy.includes("U") || xy === "AA" || xy === "DD" ? "U"
+      : xy === "??" || xy.includes("A") ? "A" : xy.includes("D") ? "D" : "M";
+    for (const marks of at.get(path.slice(0, cut)) ?? []) marks[name] = mark;
+  }
+  return out;
+}
+
+export async function gitStatus(top, folders, on) {
+  const r = await exec("sh", ["-c", STATUS, "tree-side", top, ...folders], { on });
+  if (r.code !== 0) throw new Error(r.stderr || "Cannot read git status");
+  return parseStatus(r.stdout, folders);
+}
+
 // The editor in a terminal, on the file's machine. "env": what $VISUAL or $EDITOR
 // say there, asking the interactive shell when they aren't exported. Not a login
 // shell: its startup may stop to ask for a passphrase.

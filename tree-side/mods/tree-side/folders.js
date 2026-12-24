@@ -81,13 +81,16 @@ function topsOf(tabs, roots, listings, machine, home) {
 }
 
 // `listings`: folder key -> { entries: [{ name, dir }], missing, limited }.
+// `marks`: folder key -> { file name: git mark }.
 // `open`: row id -> what the person chose; else a top folder and the way to a
 // terminal are open. Returns the rows depth first ({ type: "folder" | "tab" |
-// "file" | "files" | "note" }) and `wanted`, the folder keys that need listing.
+// "file" | "files" | "note" }), `wanted`, the folder keys that need listing, and
+// `opened`, those open with a terminal of their own, which need git status.
 export function treeRows(tabs, { machines = [null], roots = DEFAULT_ROOTS, listings = new Map(),
-  homes = {}, git = {}, open = {}, hidden = false, limit = 5000 } = {}) {
+  homes = {}, git = {}, marks = new Map(), open = {}, hidden = false, limit = 5000 } = {}) {
   const rows = [];
   const wanted = new Set();
+  const opened = new Set();
   for (const machine of machines) {
     const home = homes[machine ?? ""];
     const mine = tabs.filter((t) => t.machine === machine);
@@ -105,6 +108,7 @@ export function treeRows(tabs, { machines = [null], roots = DEFAULT_ROOTS, listi
         here: (expanded ? direct : inside).some((t) => t.active),
         spaces: [...new Set(inside.map((t) => t.space))], first: (direct[0] ?? inside[0]) ?? null });
       if (!expanded) return;
+      if (direct.length) opened.add(key);
       for (const tab of direct) rows.push({ ...tab, type: "tab", depth: depth + 1 });
       const listing = direct.length ? listings.get(key) : null;
       // Only folders with a terminal in or below them show, listed or not.
@@ -121,7 +125,12 @@ export function treeRows(tabs, { machines = [null], roots = DEFAULT_ROOTS, listi
       for (const name of [...below.keys()].sort(compare)) {
         walk(top, join(path, name), name, depth + 1, below.get(name));
       }
-      const files = listed.filter((e) => !e.dir && shown(e)).sort((a, b) => compare(a.name, b.name));
+      // A deleted file isn't listed any more: its mark brings its row back.
+      const marked = (direct.length && marks.get(key)) || {};
+      const names = new Set(listed.map((e) => e.name));
+      const gone = Object.keys(marked).filter((name) => marked[name] === "D" && !names.has(name))
+        .map((name) => ({ name, dir: false, gone: true }));
+      const files = [...listed, ...gone].filter((e) => !e.dir && shown(e)).sort((a, b) => compare(a.name, b.name));
       // Files stay hidden until asked for; the row that shows them also hides them.
       const toggle = `files-${id}`, all = Boolean(open[toggle]);
       if (files.length) rows.push({ type: "files", id: toggle, machine, count: files.length, folded: !all, depth: depth + 1 });
@@ -129,7 +138,8 @@ export function treeRows(tabs, { machines = [null], roots = DEFAULT_ROOTS, listi
         if (rows.length >= limit) return;
         const file = join(path, e.name);
         rows.push({ type: "file", id: JSON.stringify([machine, top.path, file]), machine, path: file,
-          name: e.name, depth: depth + 1 });
+          name: e.name, depth: depth + 1,
+          mark: Object.hasOwn(marked, e.name) ? marked[e.name] : null, gone: Boolean(e.gone) });
       }
       const note = !direct.length ? null : !listing ? "Loading\u2026" : listing.failed ? "Couldn't list files" : listing.limited && all ? "More not listed" : null;
       if (note) rows.push({ type: "note", id: `note-${id}`, machine, text: note, depth: depth + 1 });
@@ -149,5 +159,5 @@ export function treeRows(tabs, { machines = [null], roots = DEFAULT_ROOTS, listi
       here: loose.some((t) => t.active), spaces: [...new Set(loose.map((t) => t.space))], first: loose[0] });
     if (expanded) for (const tab of loose) rows.push({ ...tab, type: "tab", depth: 1 });
   }
-  return { rows, wanted };
+  return { rows, wanted, opened };
 }

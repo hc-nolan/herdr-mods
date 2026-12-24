@@ -7,29 +7,33 @@ Filter by state, source, project or text, and click through to the web.
 
 ## What you see
 
-Top to bottom:
+All text is Geist Mono, which ships with Herdr. Top to bottom:
 
-- "Pull requests" (20px semibold), a 32px search field up to 380px wide,
-  a "↗" button for each forge and "↻".
-- Filters: Open, Merged, Closed | one toggle per forge (two or more) | "Project ▾"
-  | "Clear".
-- A table: Status (76px), Pull (190px: source icon, path and `#n`), Title
-  (with Draft and Auto chips and a comment count), Branches (210px, "source →
-  target"), Activity (130px, what happened and how long ago), Author (84px), ↗.
-- "N open pulls · updated HH:MM:SS".
+- Tabs: Open, Merged, Closed, the current one underlined in `accent`. At the
+  right, a search button and a filter button.
+- With search on, a 30px field under the tabs.
+- Open pulls under headings with a count, like the Agents list: Ready,
+  Auto-merging, Dependencies (Dependabot and Renovate), Drafts. Empty headings
+  are left out. Merged and Closed have one heading.
+- A row a pull: forge icon, title and age; below it the project's last name and
+  `#n`, the branch and the author. The target branch shows only when it isn't
+  `main` or `master`.
+- "N open pulls · updated HH:MM" and a refresh button.
 
-Below 1100px the header reads "Pulls" and rows become cards. Status chips: Open
-in `accent`, Merged in `done`, Closed in `blocked`.
+From 700px wide, rows also show the comment count.
 
 ## How it behaves
 
-- Open is selected first. Clicking a source toggle shows only that source;
-  clicking it again shows all.
-- "Project ▾" opens chips of "path · count". Clicking a row's project filters to
-  it.
-- Hovering Activity shows the full date. ↗ opens the pull request.
+- Open is selected first. A pull that is both a draft and auto-merging is a
+  draft.
+- The filter button opens a menu: one source or all (with two or more forges),
+  one project or all, each with a count, and a link to each forge. The button is
+  `accent` while a filter is on.
+- Clicking a row's project shows only that project; clicking it again shows all.
+- Clicking the title opens the pull request. Hovering shows the full title,
+  branches and date. Closing search clears it.
 - Only forges that are set up appear. One signed into later shows within a
-  minute, or on "↻".
+  minute, or on refresh.
 - A source that fails shows a red "GitHub: …" banner with Retry; the others still
   list. Other messages: "Loading pull requests…", "No forge is set up. …", "No
   pulls match these filters.", "No open pull requests."
@@ -39,14 +43,14 @@ in `accent`, Merged in `done`, Closed in `blocked`.
 
 ## Built from
 
-- One mod, `mods/pulls/`: `main.js`, `forge.js` (HTTP and credentials), one
+- One mod, `mods/pulls/`: `main.js`, `groups.js` (the headings), `forge.js` (HTTP and credentials), one
   provider each in `onedev.js`, `github.js` and `forgejo.js`, and icons. The
   palette entry "Pull requests" runs `tab.new` with this mod.
 - A provider is `{ id, label, interval, available(), list(status, limit),
   home() }`. Add a forge by writing one and listing it in `main.js`.
 - Props: `api`, `web`, `configPath` (default `~/.config/tod/config`), `sources`
   (`"onedev"`, `"github"`, `"forgejo"`), `forgejo` (`{ login, configPath }`),
-  `status`, `project`, `bare`.
+  `status`, `project`.
 - OneDev: GET with a Bearer token to `<server>/~api/pulls` (`query` of `open`,
   `merged` or `discarded`), `/projects` and `/users`.
 - GitHub: one `gh api graphql` call through `herdr.exec`, searching your own,
@@ -57,7 +61,7 @@ in `accent`, Merged in `done`, Closed in `blocked`.
 - As a side panel: the `herdr-tabs` mod and this block in `panel-body`:
 
   ```json
-  { "id": "pulls", "type": "block", "content": { "mod": "pulls", "props": { "bare": true } } }
+  { "id": "pulls", "type": "block", "content": { "mod": "pulls" } }
   ```
 
 ## Watch out
@@ -75,6 +79,6 @@ in `accent`, Merged in `done`, Closed in `blocked`.
 - Open pull requests from each set-up forge are listed with the right
   state.
 - Typing in search, picking a project and switching Open/Merged/Closed narrow
-  the list, and Clear resets it.
+  the list, and "All projects" resets it.
 - With `gh` signed out, GitHub doesn't appear and the others still list.
-- ↗ opens the pull request in the browser.
+- Clicking a title opens the pull request in the browser.

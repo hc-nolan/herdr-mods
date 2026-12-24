@@ -33,7 +33,7 @@ It can also be a side panel. The button for it comes from
 the children of the `panel-body` stack in your own layout:
 
 ```json
-{ "id": "pulls", "type": "block", "content": { "mod": "pulls", "props": { "bare": true } } }
+{ "id": "pulls", "type": "block", "content": { "mod": "pulls" } }
 ```
 
 ## Coming from onedev-pulls

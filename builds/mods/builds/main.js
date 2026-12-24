@@ -9,13 +9,16 @@
 // forgejo: { login, configPath, repos }.
 
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input } from "gpui-base";
+import { v_flex, h_flex, InputState, Input, Popover } from "gpui-base";
 import { theme, checking, exec, home, readTextFile, window, props, settings } from "herdr";
 import { onedev } from "./onedev.js";
 import { github } from "./github.js";
 import { forgejo } from "./forgejo.js";
+import { groupBuilds, isActive, isFailed } from "./groups.js";
 
 const LIMIT = 100;
+// Ships with Herdr, so it is there whatever font the terminals use.
+const FONT = "Geist Mono";
 
 const FILTERS = [
   ["all", "All"],
@@ -47,10 +50,10 @@ function ago(iso) {
   const d = new Date(iso);
   const ms = Date.now() - d.getTime();
   if (!Number.isFinite(ms)) return "";
-  if (ms < 60000) return "just now";
-  if (ms < 3600000) return `${Math.floor(ms / 60000)}m ago`;
-  if (ms < 86400000) return `${Math.floor(ms / 3600000)}h ago`;
-  if (ms < 30 * 86400000) return `${Math.floor(ms / 86400000)}d ago`;
+  if (ms < 60000) return "now";
+  if (ms < 3600000) return `${Math.floor(ms / 60000)}m`;
+  if (ms < 86400000) return `${Math.floor(ms / 3600000)}h`;
+  if (ms < 30 * 86400000) return `${Math.floor(ms / 86400000)}d`;
   const year = d.getFullYear() === new Date().getFullYear() ? "" : ` ${d.getFullYear()}`;
   return `${MONTHS[d.getMonth()]} ${d.getDate()}${year}`;
 }
@@ -82,33 +85,20 @@ function statusLabel(status) {
   return s ? s[0].toUpperCase() + s.slice(1) : "";
 }
 
-function statusColor(status, t) {
-  if (status === "RUNNING") return t.working;
-  if (status === "WAITING") return t.muted;
-  if (status === "SUCCESSFUL") return t.done;
-  if (status === "FAILED" || status === "TIMED_OUT") return t.blocked;
-  if (status === "CANCELLED") return t.dim;
-  return t.muted;
-}
-
 function filterLabel(value) {
   return FILTERS.find(([v]) => v === value)?.[1] ?? value;
-}
-
-function isActive(status) {
-  return status === "RUNNING" || status === "WAITING" || status === "PENDING";
 }
 
 export default class Builds extends View {
   init(_props, cx) {
     const p = props() || {};
-    this.bare = !!p.bare;
     this.width = null;
 
     this.status = FILTERS.some(([v]) => v === p.status) ? p.status : "all";
     this.search = "";
     this.projectFilter = p.project ? String(p.project) : null;
-    this.openPanel = null;
+    this.filterOpen = false;
+    this.searching = false;
 
     const io = { exec, readTextFile, home, fetch: (url, init) => fetch(url, init) };
     const all = [onedev(io, p), github(io, p.github), forgejo(io, p.forgejo)];
@@ -235,7 +225,7 @@ export default class Builds extends View {
   setSource(value, cx) {
     this.sourceFilter = value;
     this.projectFilter = null;
-    this.openPanel = null;
+    this.filterOpen = false;
     this.applyFilter();
     cx.notify();
   }
@@ -272,7 +262,7 @@ export default class Builds extends View {
     if (this.status === value) return;
     this.status = value;
     this.projectFilter = null;
-    this.openPanel = null;
+    this.filterOpen = false;
     this.allBuilds = [];
     this.builds = [];
     for (const source of this.sources) {
@@ -306,12 +296,6 @@ export default class Builds extends View {
     return String(hash || "").slice(0, 7);
   }
 
-  refText(build) {
-    const ref = this.refLabel(build.refName);
-    const commit = this.shortCommit(build.commitHash);
-    return [ref, commit ? `@ ${commit}` : ""].filter(Boolean).join(" ") || "—";
-  }
-
   buildDuration(build) {
     // Time queued isn't time taken.
     if (build.status === "WAITING" || build.status === "PENDING") return "";
@@ -323,18 +307,14 @@ export default class Builds extends View {
     return "";
   }
 
-  activityText(build) {
-    if (build.finishDate) {
-      const word = build.status === "FAILED" ? "failed" : build.status === "CANCELLED" ? "cancelled" : "finished";
-      return `${word} ${ago(build.finishDate)}`;
-    }
-    if (build.status === "RUNNING") return `started ${ago(build.runningDate || build.pendingDate || build.submitDate)}`;
-    if (build.status === "WAITING" || build.status === "PENDING") return `queued ${ago(build.pendingDate || build.submitDate)}`;
-    return ago(build.finishDate || build.submitDate);
-  }
-
-  activityFull(build) {
-    return dateText(build.finishDate || build.submitDate);
+  /** What hovering a job shows. */
+  jobDetail(build) {
+    const when = build.finishDate || build.runningDate || build.submitDate;
+    return [
+      `${build.jobName || "build"} #${build.number}`,
+      `${statusLabel(build.status)}${build.paused ? ", paused" : ""} · ${build.author}`,
+      dateText(when),
+    ].filter(Boolean).join("\n");
   }
 
   openBuild(build, cx) {
@@ -345,470 +325,299 @@ export default class Builds extends View {
     cx.open_url(this.provider(source).home());
   }
 
-  sourceIcon(t, build) {
-    return svg(`mods/builds/${build.source}.svg`).size(12).flex_none().text_color(t.dim);
-  }
-
-  isCompact() {
+  isWide() {
     const zoom = Number(settings()?.zoom) || 1;
-    if (this.width == null) return false;
-    return this.width / zoom < 1100;
+    return this.width != null && this.width / zoom >= 700;
   }
 
-  chip(t, text, color) {
-    return div()
-      .px(7)
-      .py(2)
-      .rounded(5)
-      .text_size(11)
-      .text_color(color || t.muted)
-      .bg(color ? alpha(color, "22") : t.raised)
-      .border_1()
-      .border_color(color || t.border)
-      .child(text);
+  icon(t, name, size = 12, color = t.dim) {
+    return svg(name).size(size).flex_none().text_color(color);
   }
 
-  statusChip(t, build) {
-    return this.chip(t, statusLabel(build.status), statusColor(build.status, t));
+  iconButton(t, id, name, label, active, onClick) {
+    return h_flex()
+      .id(id)
+      .size(26)
+      .flex_none()
+      .items_center()
+      .justify_center()
+      .rounded(6)
+      .cursor_pointer()
+      .hover((s) => s.bg(t.hover))
+      .tooltip(label)
+      .accessibility_label(label)
+      .when(!!onClick, (el) => el.on_click(onClick))
+      .child(this.icon(t, name, 14, active ? t.accent : t.muted));
+  }
+
+  toggleSearch(cx) {
+    this.searching = !this.searching;
+    if (this.searching) {
+      this.searchInput.focus();
+    } else {
+      this.searchInput.set_value("");
+      this.search = "";
+      this.applyFilter();
+    }
+    cx.notify();
+  }
+
+  renderHeader(t, cx) {
+    return h_flex()
+      .flex_none()
+      .items_center()
+      .pl(12)
+      .pr(8)
+      .border_b(1)
+      .border_color(t.border)
+      .child(
+        h_flex()
+          .flex_1()
+          .min_w(0)
+          .flex_wrap()
+          .gap_x(11)
+          .children(
+            FILTERS.map(([value, label]) => {
+              const active = this.status === value;
+              return h_flex()
+                .id(`odb-status-${value}`)
+                .h(40)
+                .items_center()
+                .border_b(2)
+                .border_color(active ? t.accent : alpha(t.accent, "00"))
+                .text_size(11.5)
+                .text_color(active ? t.foreground : t.muted)
+                .cursor_pointer()
+                .hover((s) => s.text_color(t.foreground))
+                .on_click((_e, cx) => this.setStatus(value, cx))
+                .child(label);
+            }),
+          ),
+      )
+      .child(
+        this.iconButton(t, "odb-search", "mods/workspace-chrome/search.svg", "Search", this.searching, (_e, cx) =>
+          this.toggleSearch(cx),
+        ),
+      )
+      .child(this.renderFilter(t, cx));
   }
 
   inputView(t) {
     return Input.new(this.searchInput)
-      .h(32)
+      .h(30)
       .px(10)
-      .rounded(7)
+      .rounded(6)
       .border_1()
       .border_color(t.input)
       .bg(t.background)
-      .text_size(12.5)
+      .text_size(12)
       .text_color(t.foreground);
   }
 
-  actionButton(t, id, label, tooltip, onClick) {
-    return div()
-      .id(id)
-      .px(9)
-      .py(6)
-      .rounded(7)
-      .border_1()
-      .border_color(t.border)
-      .text_color(t.muted)
-      .text_size(12)
-      .cursor_pointer()
-      .hover((s) => s.bg(t.raised).text_color(t.foreground))
-      .tooltip(tooltip || label)
-      .on_click(onClick)
-      .child(label);
+  renderFilter(t, cx) {
+    const active = this.filterOpen || !!this.sourceFilter || !!this.projectFilter;
+    return Popover.new("odb-filter")
+      .open(this.filterOpen)
+      .on_open_change((open, cx) => {
+        this.filterOpen = open;
+        cx.notify();
+      })
+      .anchor("top_right")
+      .trigger(this.iconButton(t, "odb-filter-button", "mods/builds/filter.svg", "Filter", active))
+      .content(this.filterMenu(t));
   }
 
-  renderHeader(t, cx) {
-    const compact = this.isCompact();
-    const refresh = this.actionButton(t, "odb-refresh", "↻", "Refresh builds", (_e, cx) => {
-      this.refreshAll(cx);
-    });
-    const openAll = h_flex()
-      .gap(6)
-      .flex_none()
-      .children(
-        this.sources.map((source) =>
-          this.actionButton(
-            t,
-            `odb-open-all-${source}`,
-            `${this.sourceLabel(source)} ↗`,
-            `Open ${this.sourceLabel(source)}`,
-            (_e, cx) => this.openSource(source, cx),
-          ),
-        ),
-      );
-    if (compact) {
-      return v_flex()
-        .gap(8)
-        .child(
-          h_flex()
-            .gap(8)
-            .items_center()
-            .child(div().text_size(18).font_semibold().child("Builds"))
-            .child(div().flex_1())
-            .child(openAll)
-            .child(refresh),
-        )
-        .child(div().w_full().child(this.inputView(t)));
-    }
-    return h_flex()
-      .gap(10)
-      .items_center()
-      .child(div().text_size(20).font_semibold().child("Builds"))
-      .child(div().flex_1().min_w(120).max_w(380).child(this.inputView(t)))
-      .child(div().flex_1())
-      .child(openAll)
-      .child(refresh);
-  }
-
-  toolbarButton(t, id, label, active, color, onClick) {
-    const c = color || t.accent;
-    return div()
-      .id(id)
-      .px(9)
-      .py(5)
-      .rounded(6)
-      .border_1()
-      .border_color(active ? c : t.border)
-      .bg(active ? alpha(c, "22") : t.surface)
-      .text_color(active ? (color || c) : t.muted)
-      .text_size(12)
-      .cursor_pointer()
-      .hover((s) => s.bg(t.hover).text_color(t.foreground))
-      .on_click(onClick)
-      .child(label);
-  }
-
-  optionButton(t, id, label, active, color, onClick) {
-    const c = color || t.accent;
+  option(t, id, label, count, active, onClick) {
     return h_flex()
       .id(id)
-      .gap(5)
-      .items_center()
-      .px(9)
-      .py(4)
-      .rounded(6)
-      .border_1()
-      .border_color(active ? c : t.border)
-      .bg(active ? alpha(c, "22") : t.background)
-      .text_color(active ? (color || c) : t.muted)
-      .text_size(12)
-      .cursor_pointer()
-      .hover((s) => s.bg(t.hover).text_color(t.foreground))
-      .on_click(onClick)
-      .when(active, (el) => el.child("✓"))
-      .child(label);
-  }
-
-  renderToolbar(t, cx) {
-    const projectLabel = this.projectFilter ? `Project: ${this.projectFilter}` : "Project";
-    return h_flex()
-      .gap(6)
-      .items_center()
-      .flex_wrap()
-      .children(
-        FILTERS.map(([value, label]) =>
-          this.toolbarButton(t, `odb-status-${value}`, label, this.status === value, null, (_e, cx) => {
-            this.setStatus(value, cx);
-          }),
-        ),
-      )
-      .when(this.sources.length > 1, (el) =>
-        el.child(div().w(1).h(16).mx(2).bg(t.border)).children(
-          this.sources.map((source) =>
-            this.toolbarButton(
-              t,
-              `odb-source-${source}`,
-              this.sourceLabel(source),
-              this.sourceFilter === source,
-              null,
-              (_e, cx) => this.setSource(this.sourceFilter === source ? null : source, cx),
-            ),
-          ),
-        ),
-      )
-      .child(
-        this.toolbarButton(
-          t,
-          "odb-project-filter",
-          `${projectLabel}${this.openPanel === "project" ? " ▴" : " ▾"}`,
-          !!this.projectFilter || this.openPanel === "project",
-          null,
-          (_e, cx) => {
-            this.openPanel = this.openPanel === "project" ? null : "project";
-            cx.notify();
-          },
-        ),
-      )
-      .when(!!this.projectFilter, (el) =>
-        el.child(
-          this.toolbarButton(t, "odb-clear-project", "Clear", false, null, (_e, cx) => {
-            this.projectFilter = null;
-            this.openPanel = null;
-            this.applyFilter();
-            cx.notify();
-          }),
-        ),
-      );
-  }
-
-  renderPanel(t, cx) {
-    if (this.openPanel !== "project") return div();
-    const options = this.projectOptions();
-    return v_flex()
-      .id("odb-panel")
-      .p(10)
       .gap(8)
+      .items_center()
+      .px(8)
+      .py(4)
+      .rounded(5)
+      .text_size(12)
+      .text_color(active ? t.foreground : t.muted)
+      .when(active, (el) => el.bg(t.hover))
+      .cursor_pointer()
+      .hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .on_click(onClick)
+      .child(div().flex_1().min_w(0).truncate().child(label))
+      .child(div().flex_none().text_color(t.dim).child(String(count)));
+  }
+
+  filterMenu(t) {
+    const heading = (text) => div().px(8).pt(8).pb(3).text_size(11).text_color(t.dim).child(text);
+    const count = (source) => this.allBuilds.filter((x) => x.source === source).length;
+    const projects = this.projectOptions();
+    return v_flex()
+      .id("odb-filter-menu")
+      .w(260)
+      .p(4)
       .rounded(9)
       .border_1()
       .border_color(t.border)
-      .bg(t.surface)
-      .child(
-        h_flex()
-          .items_center()
-          .gap(8)
-          .child(div().text_size(12).font_semibold().text_color(t.muted).child("Project"))
-          .when(!!this.projectFilter, (el) =>
-            el.child(
-              div()
-                .id("odb-panel-clear")
-                .px(6)
-                .py(2)
-                .rounded(5)
-                .text_color(t.muted)
-                .text_size(11)
-                .cursor_pointer()
-                .hover((s) => s.bg(t.hover).text_color(t.foreground))
-                .on_click((_e, cx) => {
-                  this.projectFilter = null;
-                  this.applyFilter();
-                  cx.notify();
-                })
-                .child("All projects"),
+      .bg(t.raised)
+      .text_color(t.foreground)
+      .font_family(FONT)
+      .shadow_lg()
+      .when(this.sources.length > 1, (el) =>
+        el
+          .child(heading("Source"))
+          .child(
+            this.option(t, "odb-source-all", "All sources", this.allBuilds.length, !this.sourceFilter, (_e, cx) =>
+              this.setSource(null, cx),
             ),
           )
-          .child(div().flex_1())
-          .child(
-            div()
-              .id("odb-panel-close")
-              .px(6)
-              .py(2)
-              .rounded(5)
-              .text_color(t.dim)
-              .text_size(12)
-              .cursor_pointer()
-              .hover((s) => s.bg(t.hover).text_color(t.foreground))
-              .on_click((_e, cx) => {
-                this.openPanel = null;
-                cx.notify();
-              })
-              .child("Close"),
+          .children(
+            this.sources.map((source) =>
+              this.option(t, `odb-source-${source}`, this.sourceLabel(source), count(source), this.sourceFilter === source, (_e, cx) =>
+                this.setSource(source, cx),
+              ),
+            ),
           ),
       )
+      .child(heading("Project"))
       .child(
-        options.length
-          ? h_flex()
-              .gap(6)
-              .flex_wrap()
-              .children(
-                options.map(([path, count], i) =>
-                  this.optionButton(
-                    t,
-                    `odb-project-opt-${i}`,
-                    `${path} · ${count}`,
-                    this.projectFilter === path,
-                    null,
-                    (_e, cx) => {
-                      this.projectFilter = path;
-                      this.openPanel = null;
-                      this.applyFilter();
-                      cx.notify();
-                    },
-                  ),
-                ),
-              )
-          : div().text_size(12).text_color(t.dim).child("No projects in these builds"),
+        v_flex()
+          .id("odb-projects")
+          .max_h(280)
+          .overflow_y_scrollbar()
+          .child(
+            this.option(t, "odb-project-all", "All projects", "", !this.projectFilter, (_e, cx) => this.setProject(null, cx)),
+          )
+          .children(
+            projects.map(([path, n], i) =>
+              this.option(t, `odb-project-${i}`, path, n, this.projectFilter === path, (_e, cx) => this.setProject(path, cx)),
+            ),
+          ),
+      )
+      .when(this.sources.length > 0, (el) =>
+        el.child(
+          h_flex()
+            .flex_wrap()
+            .gap_x(14)
+            .mt(6)
+            .px(8)
+            .py(7)
+            .border_t(1)
+            .border_color(t.border)
+            .children(
+              this.sources.map((source) =>
+                div()
+                  .id(`odb-open-all-${source}`)
+                  .text_size(11.5)
+                  .text_color(t.muted)
+                  .cursor_pointer()
+                  .hover((s) => s.text_color(t.accent))
+                  .tooltip(`Open ${this.sourceLabel(source)}`)
+                  .on_click((_e, cx) => this.openSource(source, cx))
+                  .child(`${this.sourceLabel(source)} ↗`),
+              ),
+            ),
+        ),
       );
   }
 
-  filterByProject(path, cx) {
-    this.projectFilter = this.projectFilter === path ? null : path;
-    this.openPanel = null;
+  setProject(path, cx) {
+    this.projectFilter = path;
+    this.filterOpen = false;
     this.applyFilter();
     cx.notify();
   }
 
-  openButton(t, id, build, cx) {
+  projectLink(t, id, path, label) {
     return div()
       .id(id)
-      .w(22)
-      .h(22)
       .flex_none()
-      .flex()
-      .items_center()
-      .justify_center()
-      .rounded(5)
-      .text_size(12)
       .text_color(t.muted)
       .cursor_pointer()
-      .hover((s) => s.bg(t.hover).text_color(t.accent))
-      .tooltip(`Open build in ${this.sourceLabel(build.source)}`)
-      .on_click((_e, cx) => this.openBuild(build, cx))
-      .child("↗");
+      .hover((s) => s.text_color(t.accent))
+      .tooltip(this.projectFilter === path ? "Show all projects" : `Show only ${path}`)
+      .on_click((_e, cx) => this.setProject(this.projectFilter === path ? null : path, cx))
+      .child(label);
   }
 
-  compactCard(t, build, cx) {
-    const { path } = build;
-    const ref = this.refText(build);
-    const duration = this.buildDuration(build);
-    return v_flex()
-      .id(`odb-card-${build.id}`)
-      .p(10)
-      .gap(6)
-      .border_b(1)
-      .border_color(t.border)
-      .child(
-        h_flex()
-          .gap(6)
-          .items_center()
-          .child(this.sourceIcon(t, build))
-          .child(
-            div()
-              .id(`odb-proj-${build.id}`)
-              .min_w(0)
-              .truncate()
-              .text_size(11.5)
-              .text_color(t.muted)
-              .cursor_pointer()
-              .hover((s) => s.text_color(t.accent))
-              .tooltip(`Filter to ${path}`)
-              .on_click((_e, cx) => this.filterByProject(path, cx))
-              .child(`${path} #${build.number}`),
-          )
-          .child(div().flex_1())
-          .child(this.statusChip(t, build)),
-      )
-      .child(
-        h_flex()
-          .gap(4)
-          .items_center()
-          .child(
-            div()
-              .id(`odb-job-${build.id}`)
-              .flex_1()
-              .min_w(0)
-              .truncate()
-              .text_size(13)
-              .text_color(t.foreground)
-              .cursor_pointer()
-              .hover((s) => s.text_color(t.accent))
-              .tooltip(`${build.jobName || "build"} #${build.number}`)
-              .on_click((_e, cx) => this.openBuild(build, cx))
-              .child(build.jobName || "build"),
-          )
-          .child(this.openButton(t, `odb-open-${build.id}`, build, cx)),
-      )
-      .child(div().text_size(11.5).text_color(t.muted).truncate().tooltip(build.refName || ref).child(ref))
-      .child(
-        h_flex()
-          .gap(6)
-          .items_center()
-          .flex_wrap()
-          .when(!!build.paused, (el) => el.child(this.chip(t, "Paused", t.muted)))
-          .when(!!duration, (el) => el.child(div().text_size(11).text_color(t.muted).child(duration)))
-          .child(div().text_size(11).text_color(t.muted).child(build.author))
-          .child(
-            div()
-              .text_size(11)
-              .text_color(t.dim)
-              .tooltip(this.activityFull(build))
-              .child(this.activityText(build)),
-          ),
-      );
-  }
-
-  renderTableHeader(t) {
+  heading(t, label, count, color) {
     return h_flex()
-      .id("odb-thead")
-      .px(10)
-      .py(7)
-      .gap(10)
-      .items_center()
-      .border_b(1)
-      .border_color(t.border)
-      .text_size(11)
-      .font_medium()
-      .text_color(t.muted)
-      .child(div().w(84).child("Status"))
-      .child(div().w(180).child("Build"))
-      .child(div().w(130).child("Job"))
-      .child(div().flex_1().child("Ref"))
-      .child(div().w(70).child("Commit"))
-      .child(div().w(80).child("Time"))
-      .child(div().w(84).child("Author"))
-      .child(div().w(130).child("When"))
-      .child(div().w(22));
+      .gap(7)
+      .px(8)
+      .pt(11)
+      .pb(5)
+      .text_size(11.5)
+      .child(div().text_color(color).child(label))
+      .child(div().text_color(t.dim).child(String(count)));
   }
 
-  rowView(t, build, cx) {
+  mark(t, status) {
+    const slot = h_flex().size(12).flex_none().items_center().justify_center();
+    if (status === "RUNNING") return slot.child(svg("mods/workspace-chrome/spinner.svg").size(12).text_color(t.working).spin(900));
+    if (isFailed(status)) return slot.child(this.icon(t, "mods/workspace-chrome/x.svg", 12, t.blocked));
+    const dot = div().size(7).rounded_full();
+    return slot.child(status === "SUCCESSFUL" ? dot.bg(t.done) : dot.border(1.5).border_color(t.dim));
+  }
+
+  jobView(t, build) {
+    const waiting = build.status === "WAITING" || build.status === "PENDING";
+    const time = build.paused ? "paused" : waiting ? "queued" : this.buildDuration(build);
+    return h_flex()
+      .id(`odb-job-${build.id}`)
+      .max_w_full()
+      .gap(5)
+      .items_center()
+      .text_size(11.5)
+      .text_color(t.muted)
+      .cursor_pointer()
+      .hover((s) => s.text_color(t.accent))
+      .tooltip(this.jobDetail(build))
+      .on_click((_e, cx) => this.openBuild(build, cx))
+      .child(this.mark(t, build.status))
+      .child(div().min_w(0).truncate().child(build.jobName || "build"))
+      .when(!!time, (el) => el.child(div().flex_none().text_color(t.dim).child(time)));
+  }
+
+  pushView(t, push) {
+    const build = push.builds.at(-1);
     const { path } = build;
     const ref = this.refLabel(build.refName) || "—";
-    const commit = this.shortCommit(build.commitHash);
-    const duration = this.buildDuration(build);
-    return h_flex()
-      .id(`odb-row-${build.id}`)
-      .px(10)
-      .py(8)
-      .gap(10)
-      .items_center()
-      .border_b(1)
-      .border_color(t.border)
-      .child(div().w(84).flex_none().child(this.statusChip(t, build)))
+    const when = push.builds.map((b) => b.finishDate || b.runningDate || b.submitDate).sort((a, b) => Date.parse(a) - Date.parse(b)).at(-1);
+    return v_flex()
+      .id(`odb-push-${push.key}`)
+      .gap(3)
+      .px(8)
+      .py(5)
+      .rounded(6)
+      .hover((s) => s.bg(t.hover))
       .child(
         h_flex()
-          .id(`odb-proj-${build.id}`)
-          .w(180)
-          .flex_none()
-          .gap(6)
+          .gap(8)
           .items_center()
-          .text_size(12)
-          .text_color(t.muted)
-          .cursor_pointer()
-          .hover((s) => s.text_color(t.accent))
-          .tooltip(`Filter to ${path}`)
-          .on_click((_e, cx) => this.filterByProject(path, cx))
-          .child(this.sourceIcon(t, build))
-          .child(div().flex_1().min_w(0).truncate().child(`${path} #${build.number}`)),
-      )
-      .child(
-        h_flex()
-          .w(130)
-          .flex_none()
-          .gap(4)
-          .items_center()
+          .text_size(12.5)
+          .child(this.icon(t, `mods/builds/${build.source}.svg`))
+          .child(this.projectLink(t, `odb-proj-${push.key}`, path, path.split("/").at(-1)).text_color(t.foreground))
+          .child(div().id(`odb-ref-${push.key}`).min_w(0).truncate().text_color(t.muted).tooltip(build.refName || ref).child(ref))
           .child(
             div()
-              .id(`odb-job-${build.id}`)
-              .flex_1()
-              .min_w(0)
-              .truncate()
-              .text_size(12.5)
-              .text_color(t.foreground)
-              .cursor_pointer()
-              .hover((s) => s.text_color(t.accent))
-              .tooltip(`${build.jobName || "build"} #${build.number}`)
-              .on_click((_e, cx) => this.openBuild(build, cx))
-              .child(build.jobName || "build"),
+              .id(`odb-commit-${push.key}`)
+              .flex_none()
+              .text_size(11)
+              .text_color(t.dim)
+              .tooltip([build.submitReason, build.commitHash].filter(Boolean).join("\n") || "No commit")
+              .child(this.shortCommit(build.commitHash)),
           )
-          .when(!!build.paused, (el) => el.child(this.chip(t, "Paused", t.muted))),
+          .child(div().flex_1())
+          .when(this.isWide(), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(build.author)))
+          .child(
+            div().id(`odb-age-${push.key}`).flex_none().text_size(11.5).text_color(t.dim).tooltip(dateText(when)).child(ago(when)),
+          ),
       )
       .child(
-        div()
-          .flex_1()
-          .min_w(0)
-          .truncate()
-          .text_size(11.5)
-          .text_color(t.muted)
-          .tooltip(build.refName || ref)
-          .child(ref),
-      )
-      .child(div().w(70).flex_none().truncate().text_size(11.5).text_color(t.muted).tooltip(build.commitHash || "").child(commit || "—"))
-      .child(div().w(80).flex_none().truncate().text_size(11.5).text_color(t.muted).child(duration || "—"))
-      .child(div().w(84).flex_none().truncate().text_size(11.5).text_color(t.muted).child(build.author))
-      .child(
-        div()
-          .w(130)
-          .flex_none()
-          .truncate()
-          .text_size(11.5)
-          .text_color(t.muted)
-          .tooltip(this.activityFull(build))
-          .child(this.activityText(build)),
-      )
-      .child(this.openButton(t, `odb-open-${build.id}`, build, cx));
+        h_flex()
+          .flex_wrap()
+          .gap_x(12)
+          .gap_y(2)
+          .pl(20)
+          .children(push.builds.map((b) => this.jobView(t, b))),
+      );
   }
 
   errorBanner(t, source) {
@@ -817,9 +626,9 @@ export default class Builds extends View {
       .items_center()
       .px(10)
       .py(6)
+      .mt(6)
+      .rounded(6)
       .bg(alpha(t.blocked, "18"))
-      .border_b(1)
-      .border_color(t.border)
       .child(
         div()
           .flex_1()
@@ -859,14 +668,17 @@ export default class Builds extends View {
       else if (failed.length === shown.length) return banners;
       else if (this.status === "all") empty = "No builds yet.";
       else empty = `No ${filterLabel(this.status).toLowerCase()} builds.`;
-      return banners.child(div().p(16).text_size(12).text_color(t.dim).child(empty));
+      return banners.child(div().px(8).py(16).text_size(12).text_color(t.muted).child(empty));
     }
 
-    const compact = this.isCompact();
-    const list = v_flex().children(
-      this.builds.map((build) => (compact ? this.compactCard(t, build, cx) : this.rowView(t, build, cx))),
+    const colors = { failed: t.blocked, running: t.working, passed: t.done };
+    return banners.children(
+      groupBuilds(this.builds, this.allBuilds).map((group) =>
+        v_flex()
+          .child(this.heading(t, group.label, group.pushes.length, colors[group.key] ?? t.muted))
+          .children(group.pushes.map((push) => this.pushView(t, push))),
+      ),
     );
-    return banners.child(list);
   }
 
   footerText() {
@@ -884,57 +696,53 @@ export default class Builds extends View {
     if (this.search.trim()) bits.push(`search “${this.search.trim()}”`);
     if (this.updatedAt) {
       const d = this.updatedAt;
-      bits.push(`updated ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`);
+      bits.push(`updated ${pad(d.getHours())}:${pad(d.getMinutes())}`);
     }
     return bits.join(" · ");
   }
 
   render(cx) {
     const t = theme();
-    const compact = this.isCompact();
-    const root = v_flex()
+    return v_flex()
       .id("odb-builds")
       .size_full()
       .min_h(0)
-      .p(this.bare ? 10 : 14)
-      .gap(this.bare ? 8 : 9)
       .bg(t.background)
       .text_color(t.foreground)
+      .font_family(FONT)
       .on_size_change((size, cx) => {
         if (this.width !== size.width) {
           this.width = size.width;
           cx.notify();
         }
-      });
-    const table = v_flex()
-      .id("odb-table")
-      .flex_1()
-      .min_h(0)
-      .rounded(compact ? 8 : 10)
-      .border_1()
-      .border_color(t.border)
-      .bg(t.surface)
-      .overflow_hidden()
-      .when(!compact, (el) => el.child(this.renderTableHeader(t)))
+      })
+      .child(this.renderHeader(t, cx))
+      .when(this.searching, (el) => el.child(div().flex_none().px(12).pt(8).child(this.inputView(t))))
       .child(
         v_flex()
           .id("odb-rows")
           .flex_1()
           .min_h(0)
+          .px(4)
+          .pb(12)
           .overflow_y_scrollbar()
           .child(this.renderBody(t, cx)),
-      );
-    return root
-      .child(this.renderHeader(t, cx))
-      .child(this.renderToolbar(t, cx))
-      .when(!!this.openPanel, (el) => el.child(this.renderPanel(t, cx)))
-      .child(table)
+      )
       .child(
-        div()
+        h_flex()
           .id("odb-footer")
-          .text_size(11)
-          .text_color(t.dim)
-          .child(this.footerText()),
+          .flex_none()
+          .h(32)
+          .pl(12)
+          .pr(8)
+          .gap(8)
+          .items_center()
+          .border_t(1)
+          .border_color(t.border)
+          .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(this.footerText()))
+          .child(
+            this.iconButton(t, "odb-refresh", "mods/builds/refresh.svg", "Refresh", false, (_e, cx) => this.refreshAll(cx)),
+          ),
       );
   }
 }

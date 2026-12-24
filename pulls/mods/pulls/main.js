@@ -8,13 +8,16 @@
 // point OneDev elsewhere; forgejo: { login, configPath } to pick a tea login.
 
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input } from "gpui-base";
+import { v_flex, h_flex, InputState, Input, Popover } from "gpui-base";
 import { theme, checking, exec, home, readTextFile, window, props, settings } from "herdr";
 import { onedev } from "./onedev.js";
 import { github } from "./github.js";
 import { forgejo } from "./forgejo.js";
+import { groupPulls } from "./groups.js";
 
 const LIMIT = 100;
+// Ships with Herdr, so it is there whatever font the terminals use.
+const FONT = "Geist Mono";
 
 const STATUSES = [
   ["open", "Open"],
@@ -44,10 +47,10 @@ function ago(iso) {
   const d = new Date(iso);
   const ms = Date.now() - d.getTime();
   if (!Number.isFinite(ms)) return "";
-  if (ms < 60000) return "just now";
-  if (ms < 3600000) return `${Math.floor(ms / 60000)}m ago`;
-  if (ms < 86400000) return `${Math.floor(ms / 3600000)}h ago`;
-  if (ms < 30 * 86400000) return `${Math.floor(ms / 86400000)}d ago`;
+  if (ms < 60000) return "now";
+  if (ms < 3600000) return `${Math.floor(ms / 60000)}m`;
+  if (ms < 86400000) return `${Math.floor(ms / 3600000)}h`;
+  if (ms < 30 * 86400000) return `${Math.floor(ms / 86400000)}d`;
   const year = d.getFullYear() === new Date().getFullYear() ? "" : ` ${d.getFullYear()}`;
   return `${MONTHS[d.getMonth()]} ${d.getDate()}${year}`;
 }
@@ -59,13 +62,6 @@ function statusLabel(status) {
   return String(status || "").toLowerCase();
 }
 
-function statusColor(status, t) {
-  if (status === "OPEN") return t.accent;
-  if (status === "MERGED") return t.done;
-  if (status === "DISCARDED") return t.blocked;
-  return t.muted;
-}
-
 function activityDate(pr) {
   return pr.lastActivity?.date || pr.closeDate || pr.submitDate;
 }
@@ -73,13 +69,13 @@ function activityDate(pr) {
 export default class Pulls extends View {
   init(_props, cx) {
     const p = props() || {};
-    this.bare = !!p.bare;
     this.width = null;
 
     this.status = STATUSES.some(([v]) => v === p.status) ? p.status : "open";
     this.search = "";
     this.projectFilter = p.project ? String(p.project) : null;
-    this.openPanel = null;
+    this.filterOpen = false;
+    this.searching = false;
 
     const io = { exec, readTextFile, home, fetch: (url, init) => fetch(url, init) };
     const all = [onedev(io, p), github(io, p.github), forgejo(io, p.forgejo)];
@@ -226,7 +222,7 @@ export default class Pulls extends View {
     if (this.status === value) return;
     this.status = value;
     this.projectFilter = null;
-    this.openPanel = null;
+    this.filterOpen = false;
     this.allPulls = [];
     this.pulls = [];
     this.resetLoads();
@@ -239,7 +235,7 @@ export default class Pulls extends View {
   setSource(value, cx) {
     this.sourceFilter = value;
     this.projectFilter = null;
-    this.openPanel = null;
+    this.filterOpen = false;
     this.applyFilter();
     cx.notify();
   }
@@ -255,20 +251,17 @@ export default class Pulls extends View {
   }
 
   branchText(pr) {
-    const sourceProject = pr.sourcePath !== pr.path ? `${pr.sourcePath}:` : "";
-    return `${sourceProject}${pr.sourceBranch || "?"} → ${pr.targetBranch || "?"}`;
+    const fork = pr.sourcePath !== pr.path ? `${pr.sourcePath}:` : "";
+    return `${fork}${pr.sourceBranch || "?"} → ${pr.targetBranch || "?"}`;
   }
 
-  activityText(pr) {
-    const date = activityDate(pr);
-    const what = pr.lastActivity?.description;
-    const when = ago(date);
-    return what && when ? `${what} · ${when}` : when || what || "";
+  /** The target only when it isn't the usual one: nearly every pull goes to main. */
+  shortBranch(pr) {
+    return /^(main|master)$/.test(pr.targetBranch) ? pr.sourceBranch || "?" : this.branchText(pr);
   }
 
   activityFull(pr) {
-    const date = activityDate(pr);
-    return dateText(date);
+    return [pr.lastActivity?.description, dateText(activityDate(pr))].filter(Boolean).join(" · ");
   }
 
   openPr(pr, cx) {
@@ -279,454 +272,282 @@ export default class Pulls extends View {
     cx.open_url(this.provider(source).home());
   }
 
-  isCompact() {
+  isWide() {
     const zoom = Number(settings()?.zoom) || 1;
-    if (this.width == null) return false;
-    return this.width / zoom < 1100;
+    return this.width != null && this.width / zoom >= 700;
   }
 
-  chip(t, text, color) {
-    return div()
-      .px(7)
-      .py(2)
-      .rounded(5)
-      .text_size(11)
-      .text_color(color || t.muted)
-      .bg(color ? alpha(color, "22") : t.raised)
-      .border_1()
-      .border_color(color || t.border)
-      .child(text);
+  icon(t, name, size = 12, color = t.dim) {
+    return svg(name).size(size).flex_none().text_color(color);
   }
 
-  sourceIcon(t, pr) {
-    return svg(`mods/pulls/${pr.source}.svg`).size(12).flex_none().text_color(t.dim);
-  }
-
-  statusChip(t, pr) {
-    return this.chip(t, statusLabel(pr.status), statusColor(pr.status, t));
-  }
-
-  inputView(t) {
-    return Input.new(this.searchInput)
-      .h(32)
-      .px(10)
-      .rounded(7)
-      .border_1()
-      .border_color(t.input)
-      .bg(t.background)
-      .text_size(12.5)
-      .text_color(t.foreground);
-  }
-
-  actionButton(t, id, label, tooltip, onClick) {
-    return div()
+  iconButton(t, id, name, label, active, onClick) {
+    return h_flex()
       .id(id)
-      .px(9)
-      .py(6)
-      .rounded(7)
-      .border_1()
-      .border_color(t.border)
-      .text_color(t.muted)
-      .text_size(12)
-      .cursor_pointer()
-      .hover((s) => s.bg(t.raised).text_color(t.foreground))
-      .tooltip(tooltip || label)
-      .on_click(onClick)
-      .child(label);
-  }
-
-  renderHeader(t, cx) {
-    const compact = this.isCompact();
-    const refresh = this.actionButton(t, "od-refresh", "↻", "Refresh pull requests", (_e, cx) => {
-      this.refreshAll(cx);
-    });
-    const openAll = h_flex()
-      .gap(6)
+      .size(26)
       .flex_none()
-      .children(
-        this.sources.map((source) =>
-          this.actionButton(
-            t,
-            `od-open-all-${source}`,
-            `${this.sourceLabel(source)} ↗`,
-            `Open ${this.sourceLabel(source)}`,
-            (_e, cx) => this.openSource(source, cx),
-          ),
-        ),
-      );
-    if (compact) {
-      return v_flex()
-        .gap(8)
-        .child(
-          h_flex()
-            .gap(8)
-            .items_center()
-            .child(div().text_size(18).font_semibold().child("Pulls"))
-            .child(div().flex_1())
-            .child(openAll)
-            .child(refresh),
-        )
-        .child(div().w_full().child(this.inputView(t)));
+      .items_center()
+      .justify_center()
+      .rounded(6)
+      .cursor_pointer()
+      .hover((s) => s.bg(t.hover))
+      .tooltip(label)
+      .accessibility_label(label)
+      .when(!!onClick, (el) => el.on_click(onClick))
+      .child(this.icon(t, name, 14, active ? t.accent : t.muted));
+  }
+
+  toggleSearch(cx) {
+    this.searching = !this.searching;
+    if (this.searching) {
+      this.searchInput.focus();
+    } else {
+      this.searchInput.set_value("");
+      this.search = "";
+      this.applyFilter();
     }
-    return h_flex()
-      .gap(10)
-      .items_center()
-      .child(div().text_size(20).font_semibold().child("Pull requests"))
-      .child(div().flex_1().min_w(120).max_w(380).child(this.inputView(t)))
-      .child(div().flex_1())
-      .child(openAll)
-      .child(refresh);
-  }
-
-  toolbarButton(t, id, label, active, onClick) {
-    return div()
-      .id(id)
-      .px(9)
-      .py(5)
-      .rounded(6)
-      .border_1()
-      .border_color(active ? t.accent : t.border)
-      .bg(active ? t.raised : t.surface)
-      .text_color(active ? t.foreground : t.muted)
-      .text_size(12)
-      .cursor_pointer()
-      .hover((s) => s.bg(t.hover).text_color(t.foreground))
-      .on_click(onClick)
-      .child(label);
-  }
-
-  optionButton(t, id, label, active, color, onClick) {
-    const c = color || t.accent;
-    return h_flex()
-      .id(id)
-      .gap(5)
-      .items_center()
-      .px(9)
-      .py(4)
-      .rounded(6)
-      .border_1()
-      .border_color(active ? c : t.border)
-      .bg(active ? alpha(c, "22") : t.background)
-      .text_color(active ? (color || c) : t.muted)
-      .text_size(12)
-      .cursor_pointer()
-      .hover((s) => s.bg(t.hover).text_color(t.foreground))
-      .on_click(onClick)
-      .when(active, (el) => el.child("✓"))
-      .child(label);
-  }
-
-  renderToolbar(t, cx) {
-    const projectLabel = this.projectFilter ? `Project: ${this.projectFilter}` : "Project";
-    return h_flex()
-      .gap(6)
-      .items_center()
-      .flex_wrap()
-      .children(
-        STATUSES.map(([value, label]) =>
-          this.toolbarButton(t, `od-status-${value}`, label, this.status === value, (_e, cx) => {
-            this.setStatus(value, cx);
-          }),
-        ),
-      )
-      .when(this.sources.length > 1, (el) =>
-        el.child(div().w(1).h(16).mx(2).bg(t.border)).children(
-          this.sources.map((source) =>
-            this.toolbarButton(
-              t,
-              `od-source-${source}`,
-              this.sourceLabel(source),
-              this.sourceFilter === source,
-              (_e, cx) => this.setSource(this.sourceFilter === source ? null : source, cx),
-            ),
-          ),
-        ),
-      )
-      .child(
-        this.toolbarButton(
-          t,
-          "od-project-filter",
-          `${projectLabel}${this.openPanel === "project" ? " ▴" : " ▾"}`,
-          !!this.projectFilter || this.openPanel === "project",
-          (_e, cx) => {
-            this.openPanel = this.openPanel === "project" ? null : "project";
-            cx.notify();
-          },
-        ),
-      )
-      .when(!!this.projectFilter, (el) =>
-        el.child(
-          this.toolbarButton(t, "od-clear-project", "Clear", false, (_e, cx) => {
-            this.projectFilter = null;
-            this.openPanel = null;
-            this.applyFilter();
-            cx.notify();
-          }),
-        ),
-      );
-  }
-
-  renderPanel(t, cx) {
-    if (this.openPanel !== "project") return div();
-    const options = this.projectOptions();
-    return v_flex()
-      .id("od-panel")
-      .p(10)
-      .gap(8)
-      .rounded(9)
-      .border_1()
-      .border_color(t.border)
-      .bg(t.surface)
-      .child(
-        h_flex()
-          .items_center()
-          .gap(8)
-          .child(div().text_size(12).font_semibold().text_color(t.muted).child("Project"))
-          .when(!!this.projectFilter, (el) =>
-            el.child(
-              div()
-                .id("od-panel-clear")
-                .px(6)
-                .py(2)
-                .rounded(5)
-                .text_color(t.muted)
-                .text_size(11)
-                .cursor_pointer()
-                .hover((s) => s.bg(t.hover).text_color(t.foreground))
-                .on_click((_e, cx) => {
-                  this.projectFilter = null;
-                  this.applyFilter();
-                  cx.notify();
-                })
-                .child("All projects"),
-            ),
-          )
-          .child(div().flex_1())
-          .child(
-            div()
-              .id("od-panel-close")
-              .px(6)
-              .py(2)
-              .rounded(5)
-              .text_color(t.dim)
-              .text_size(12)
-              .cursor_pointer()
-              .hover((s) => s.bg(t.hover).text_color(t.foreground))
-              .on_click((_e, cx) => {
-                this.openPanel = null;
-                cx.notify();
-              })
-              .child("Close"),
-          ),
-      )
-      .child(
-        options.length
-          ? h_flex()
-              .gap(6)
-              .flex_wrap()
-              .children(
-                options.map(([path, count], i) =>
-                  this.optionButton(
-                    t,
-                    `od-project-opt-${i}`,
-                    `${path} · ${count}`,
-                    this.projectFilter === path,
-                    null,
-                    (_e, cx) => {
-                      this.projectFilter = path;
-                      this.openPanel = null;
-                      this.applyFilter();
-                      cx.notify();
-                    },
-                  ),
-                ),
-              )
-          : div().text_size(12).text_color(t.dim).child("No projects in these pulls"),
-      );
-  }
-
-  filterByProject(path, cx) {
-    this.projectFilter = this.projectFilter === path ? null : path;
-    this.openPanel = null;
-    this.applyFilter();
     cx.notify();
   }
 
-  openButton(t, id, pr, cx) {
-    return div()
-      .id(id)
-      .w(22)
-      .h(22)
+  renderHeader(t, cx) {
+    return h_flex()
       .flex_none()
-      .flex()
       .items_center()
-      .justify_center()
-      .rounded(5)
-      .text_size(12)
-      .text_color(t.muted)
-      .cursor_pointer()
-      .hover((s) => s.bg(t.hover).text_color(t.accent))
-      .tooltip(`Open pull request in ${this.sourceLabel(pr.source)}`)
-      .on_click((_e, cx) => this.openPr(pr, cx))
-      .child("↗");
-  }
-
-  compactCard(t, pr, cx) {
-    const { path } = pr;
-    const branch = this.branchText(pr);
-    const comments = pr.commentCount ?? 0;
-    return v_flex()
-      .id(`od-card-${pr.id}`)
-      .p(10)
-      .gap(6)
+      .pl(12)
+      .pr(8)
       .border_b(1)
       .border_color(t.border)
-      .child(
-        h_flex()
-          .gap(6)
-          .items_center()
-          .child(this.sourceIcon(t, pr))
-          .child(
-            div()
-              .id(`od-proj-${pr.id}`)
-              .min_w(0)
-              .truncate()
-              .text_size(11.5)
-              .text_color(t.muted)
-              .cursor_pointer()
-              .hover((s) => s.text_color(t.accent))
-              .tooltip(`Filter to ${path}`)
-              .on_click((_e, cx) => this.filterByProject(path, cx))
-              .child(`${path} #${pr.number}`),
-          )
-          .child(div().flex_1())
-          .child(this.statusChip(t, pr)),
-      )
-      .child(
-        h_flex()
-          .gap(4)
-          .items_center()
-          .child(
-            div()
-              .id(`od-title-${pr.id}`)
-              .flex_1()
-              .min_w(0)
-              .truncate()
-              .text_size(13)
-              .text_color(t.foreground)
-              .cursor_pointer()
-              .hover((s) => s.text_color(t.accent))
-              .tooltip(pr.title)
-              .on_click((_e, cx) => this.openPr(pr, cx))
-              .child(pr.title),
-          )
-          .child(this.openButton(t, `od-open-${pr.id}`, pr, cx)),
-      )
-      .child(div().text_size(11.5).text_color(t.muted).truncate().tooltip(branch).child(branch))
-      .child(
-        h_flex()
-          .gap(6)
-          .items_center()
-          .flex_wrap()
-          .when(!!pr.workInProgress, (el) => el.child(this.chip(t, "Draft", t.muted)))
-          .when(!!pr.autoMerge?.enabled, (el) => el.child(this.chip(t, "Auto-merge", t.accent)))
-          .child(div().text_size(11).text_color(t.muted).child(pr.author))
-          .when(comments > 0, (el) =>
-            el.child(div().text_size(11).text_color(t.muted).child(`${comments} comment${comments === 1 ? "" : "s"}`)),
-          )
-          .child(div().text_size(11).text_color(t.dim).tooltip(this.activityFull(pr)).child(this.activityText(pr))),
-      );
-  }
-
-  renderTableHeader(t) {
-    return h_flex()
-      .id("od-thead")
-      .px(10)
-      .py(7)
-      .gap(10)
-      .items_center()
-      .border_b(1)
-      .border_color(t.border)
-      .text_size(11)
-      .font_medium()
-      .text_color(t.muted)
-      .child(div().w(76).child("Status"))
-      .child(div().w(190).child("Pull"))
-      .child(div().flex_1().child("Title"))
-      .child(div().w(210).child("Branches"))
-      .child(div().w(130).child("Activity"))
-      .child(div().w(84).child("Author"))
-      .child(div().w(22));
-  }
-
-  rowView(t, pr, cx) {
-    const { path } = pr;
-    const branch = this.branchText(pr);
-    const comments = pr.commentCount ?? 0;
-    return h_flex()
-      .id(`od-row-${pr.id}`)
-      .px(10)
-      .py(8)
-      .gap(10)
-      .items_center()
-      .border_b(1)
-      .border_color(t.border)
-      .child(div().w(76).flex_none().child(this.statusChip(t, pr)))
-      .child(
-        h_flex()
-          .id(`od-proj-${pr.id}`)
-          .w(190)
-          .flex_none()
-          .gap(6)
-          .items_center()
-          .text_size(12)
-          .text_color(t.muted)
-          .cursor_pointer()
-          .hover((s) => s.text_color(t.accent))
-          .tooltip(`Filter to ${path}`)
-          .on_click((_e, cx) => this.filterByProject(path, cx))
-          .child(this.sourceIcon(t, pr))
-          .child(div().flex_1().min_w(0).truncate().child(`${path} #${pr.number}`)),
-      )
       .child(
         h_flex()
           .flex_1()
           .min_w(0)
-          .gap(5)
-          .items_center()
-          .when(!!pr.workInProgress, (el) => el.child(this.chip(t, "Draft", t.muted)))
-          .when(!!pr.autoMerge?.enabled, (el) => el.child(this.chip(t, "Auto", t.accent)))
-          .child(
-            div()
-              .id(`od-title-${pr.id}`)
-              .flex_1()
-              .min_w(0)
-              .truncate()
-              .text_size(12.5)
-              .text_color(t.foreground)
-              .cursor_pointer()
-              .hover((s) => s.text_color(t.accent))
-              .tooltip(pr.title)
-              .on_click((_e, cx) => this.openPr(pr, cx))
-              .child(pr.title),
-          )
-          .when(comments > 0, (el) =>
-            el.child(div().flex_none().text_size(11).text_color(t.muted).child(`${comments} comment${comments === 1 ? "" : "s"}`)),
+          .flex_wrap()
+          .gap_x(11)
+          .children(
+            STATUSES.map(([value, label]) => {
+              const active = this.status === value;
+              return h_flex()
+                .id(`od-status-${value}`)
+                .h(40)
+                .items_center()
+                .border_b(2)
+                .border_color(active ? t.accent : alpha(t.accent, "00"))
+                .text_size(11.5)
+                .text_color(active ? t.foreground : t.muted)
+                .cursor_pointer()
+                .hover((s) => s.text_color(t.foreground))
+                .on_click((_e, cx) => this.setStatus(value, cx))
+                .child(label);
+            }),
           ),
       )
-      .child(div().w(210).flex_none().truncate().text_size(11.5).text_color(t.muted).tooltip(branch).child(branch))
       .child(
-        div()
-          .w(130)
-          .flex_none()
-          .truncate()
-          .text_size(11.5)
-          .text_color(t.muted)
-          .tooltip(this.activityFull(pr))
-          .child(this.activityText(pr)),
+        this.iconButton(t, "od-search", "mods/workspace-chrome/search.svg", "Search", this.searching, (_e, cx) =>
+          this.toggleSearch(cx),
+        ),
       )
-      .child(div().w(84).flex_none().truncate().text_size(11.5).text_color(t.muted).child(pr.author))
-      .child(this.openButton(t, `od-open-${pr.id}`, pr, cx));
+      .child(this.renderFilter(t, cx));
+  }
+
+  inputView(t) {
+    return Input.new(this.searchInput)
+      .h(30)
+      .px(10)
+      .rounded(6)
+      .border_1()
+      .border_color(t.input)
+      .bg(t.background)
+      .text_size(12)
+      .text_color(t.foreground);
+  }
+
+  renderFilter(t, cx) {
+    const active = this.filterOpen || !!this.sourceFilter || !!this.projectFilter;
+    return Popover.new("od-filter")
+      .open(this.filterOpen)
+      .on_open_change((open, cx) => {
+        this.filterOpen = open;
+        cx.notify();
+      })
+      .anchor("top_right")
+      .trigger(this.iconButton(t, "od-filter-button", "mods/pulls/filter.svg", "Filter", active))
+      .content(this.filterMenu(t));
+  }
+
+  option(t, id, label, count, active, onClick) {
+    return h_flex()
+      .id(id)
+      .gap(8)
+      .items_center()
+      .px(8)
+      .py(4)
+      .rounded(5)
+      .text_size(12)
+      .text_color(active ? t.foreground : t.muted)
+      .when(active, (el) => el.bg(t.hover))
+      .cursor_pointer()
+      .hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .on_click(onClick)
+      .child(div().flex_1().min_w(0).truncate().child(label))
+      .child(div().flex_none().text_color(t.dim).child(String(count)));
+  }
+
+  filterMenu(t) {
+    const heading = (text) => div().px(8).pt(8).pb(3).text_size(11).text_color(t.dim).child(text);
+    const count = (source) => this.allPulls.filter((x) => x.source === source).length;
+    const projects = this.projectOptions();
+    return v_flex()
+      .id("od-filter-menu")
+      .w(260)
+      .p(4)
+      .rounded(9)
+      .border_1()
+      .border_color(t.border)
+      .bg(t.raised)
+      .text_color(t.foreground)
+      .font_family(FONT)
+      .shadow_lg()
+      .when(this.sources.length > 1, (el) =>
+        el
+          .child(heading("Source"))
+          .child(
+            this.option(t, "od-source-all", "All sources", this.allPulls.length, !this.sourceFilter, (_e, cx) =>
+              this.setSource(null, cx),
+            ),
+          )
+          .children(
+            this.sources.map((source) =>
+              this.option(t, `od-source-${source}`, this.sourceLabel(source), count(source), this.sourceFilter === source, (_e, cx) =>
+                this.setSource(source, cx),
+              ),
+            ),
+          ),
+      )
+      .child(heading("Project"))
+      .child(
+        v_flex()
+          .id("od-projects")
+          .max_h(280)
+          .overflow_y_scrollbar()
+          .child(
+            this.option(t, "od-project-all", "All projects", "", !this.projectFilter, (_e, cx) => this.setProject(null, cx)),
+          )
+          .children(
+            projects.map(([path, n], i) =>
+              this.option(t, `od-project-${i}`, path, n, this.projectFilter === path, (_e, cx) => this.setProject(path, cx)),
+            ),
+          ),
+      )
+      .when(this.sources.length > 0, (el) =>
+        el.child(
+          h_flex()
+            .flex_wrap()
+            .gap_x(14)
+            .mt(6)
+            .px(8)
+            .py(7)
+            .border_t(1)
+            .border_color(t.border)
+            .children(
+              this.sources.map((source) =>
+                div()
+                  .id(`od-open-all-${source}`)
+                  .text_size(11.5)
+                  .text_color(t.muted)
+                  .cursor_pointer()
+                  .hover((s) => s.text_color(t.accent))
+                  .tooltip(`Open ${this.sourceLabel(source)}`)
+                  .on_click((_e, cx) => this.openSource(source, cx))
+                  .child(`${this.sourceLabel(source)} ↗`),
+              ),
+            ),
+        ),
+      );
+  }
+
+  setProject(path, cx) {
+    this.projectFilter = path;
+    this.filterOpen = false;
+    this.applyFilter();
+    cx.notify();
+  }
+
+  projectLink(t, id, path, label) {
+    return div()
+      .id(id)
+      .flex_none()
+      .text_color(t.muted)
+      .cursor_pointer()
+      .hover((s) => s.text_color(t.accent))
+      .tooltip(this.projectFilter === path ? "Show all projects" : `Show only ${path}`)
+      .on_click((_e, cx) => this.setProject(this.projectFilter === path ? null : path, cx))
+      .child(label);
+  }
+
+  heading(t, label, count, color) {
+    return h_flex()
+      .gap(7)
+      .px(8)
+      .pt(11)
+      .pb(5)
+      .text_size(11.5)
+      .child(div().text_color(color).child(label))
+      .child(div().text_color(t.dim).child(String(count)));
+  }
+
+  rowView(t, pr) {
+    const comments = pr.commentCount ?? 0;
+    const branch = this.branchText(pr);
+    return h_flex()
+      .id(`od-row-${pr.id}`)
+      .gap(8)
+      .items_start()
+      .px(8)
+      .py(5)
+      .rounded(6)
+      .hover((s) => s.bg(t.hover))
+      .child(div().pt(3).child(this.icon(t, `mods/pulls/${pr.source}.svg`)))
+      .child(
+        v_flex()
+          .flex_1()
+          .min_w(0)
+          .gap(2)
+          .child(
+            h_flex()
+              .id(`od-title-${pr.id}`)
+              .gap(10)
+              .items_center()
+              .cursor_pointer()
+              .hover((s) => s.text_color(t.accent))
+              .tooltip(`${pr.title}\nOpen in ${this.sourceLabel(pr.source)}`)
+              .on_click((_e, cx) => this.openPr(pr, cx))
+              .child(div().flex_1().min_w(0).truncate().text_size(12.5).child(pr.title))
+              .child(
+                div()
+                  .id(`od-age-${pr.id}`)
+                  .flex_none()
+                  .text_size(11.5)
+                  .text_color(t.dim)
+                  .tooltip(this.activityFull(pr))
+                  .child(ago(activityDate(pr))),
+              ),
+          )
+          .child(
+            h_flex()
+              .gap(8)
+              .items_center()
+              .text_size(11)
+              .text_color(t.dim)
+              .child(this.projectLink(t, `od-proj-${pr.id}`, pr.path, `${pr.path.split("/").at(-1)} #${pr.number}`))
+              .child(
+                div().id(`od-branch-${pr.id}`).flex_1().min_w(0).truncate().tooltip(branch).child(this.shortBranch(pr)),
+              )
+              .when(comments > 0 && this.isWide(), (el) =>
+                el.child(div().flex_none().child(`${comments} comment${comments === 1 ? "" : "s"}`)),
+              )
+              .child(div().flex_none().max_w(110).truncate().child(pr.author)),
+          ),
+      );
   }
 
   errorBanner(t, source) {
@@ -735,9 +556,9 @@ export default class Pulls extends View {
       .items_center()
       .px(10)
       .py(6)
+      .mt(6)
+      .rounded(6)
       .bg(alpha(t.blocked, "18"))
-      .border_b(1)
-      .border_color(t.border)
       .child(
         div()
           .flex_1()
@@ -770,9 +591,14 @@ export default class Pulls extends View {
     const waiting = shown.filter((s) => this.loads[s].loading);
     const body = v_flex().children(failed.map((s) => this.errorBanner(t, s)));
     if (this.pulls.length) {
-      const compact = this.isCompact();
+      const label = STATUSES.find(([v]) => v === this.status)[1];
+      const colors = { ready: t.foreground, auto: t.accent, merged: t.done, discarded: t.blocked };
       return body.children(
-        this.pulls.map((pr) => (compact ? this.compactCard(t, pr, cx) : this.rowView(t, pr, cx))),
+        groupPulls(this.pulls, this.status, label).map((group) =>
+          v_flex()
+            .child(this.heading(t, group.label, group.pulls.length, colors[group.key] ?? t.muted))
+            .children(group.pulls.map((pr) => this.rowView(t, pr))),
+        ),
       );
     }
     let empty;
@@ -782,7 +608,7 @@ export default class Pulls extends View {
     else if (this.search.trim() || this.projectFilter) empty = "No pulls match these filters.";
     else if (failed.length === shown.length) return body;
     else empty = `No ${this.statusWord()} pull requests${failed.length || this.sourceFilter ? ` on ${shown.filter((s) => !failed.includes(s)).map((x) => this.sourceLabel(x)).join(" or ")}` : ""}.`;
-    return body.child(div().p(16).text_size(12).text_color(t.dim).child(empty));
+    return body.child(div().px(8).py(16).text_size(12).text_color(t.muted).child(empty));
   }
 
   shownSources() {
@@ -803,57 +629,53 @@ export default class Pulls extends View {
     if (this.search.trim()) bits.push(`search “${this.search.trim()}”`);
     if (this.updatedAt) {
       const d = this.updatedAt;
-      bits.push(`updated ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`);
+      bits.push(`updated ${pad(d.getHours())}:${pad(d.getMinutes())}`);
     }
     return bits.join(" · ");
   }
 
   render(cx) {
     const t = theme();
-    const compact = this.isCompact();
-    const root = v_flex()
+    return v_flex()
       .id("od-pulls")
       .size_full()
       .min_h(0)
-      .p(this.bare ? 10 : 14)
-      .gap(this.bare ? 8 : 9)
       .bg(t.background)
       .text_color(t.foreground)
+      .font_family(FONT)
       .on_size_change((size, cx) => {
         if (this.width !== size.width) {
           this.width = size.width;
           cx.notify();
         }
-      });
-    const table = v_flex()
-      .id("od-table")
-      .flex_1()
-      .min_h(0)
-      .rounded(compact ? 8 : 10)
-      .border_1()
-      .border_color(t.border)
-      .bg(t.surface)
-      .overflow_hidden()
-      .when(!compact, (el) => el.child(this.renderTableHeader(t)))
+      })
+      .child(this.renderHeader(t, cx))
+      .when(this.searching, (el) => el.child(div().flex_none().px(12).pt(8).child(this.inputView(t))))
       .child(
         v_flex()
           .id("od-rows")
           .flex_1()
           .min_h(0)
+          .px(4)
+          .pb(12)
           .overflow_y_scrollbar()
           .child(this.renderBody(t, cx)),
-      );
-    return root
-      .child(this.renderHeader(t, cx))
-      .child(this.renderToolbar(t, cx))
-      .when(!!this.openPanel, (el) => el.child(this.renderPanel(t, cx)))
-      .child(table)
+      )
       .child(
-        div()
+        h_flex()
           .id("od-footer")
-          .text_size(11)
-          .text_color(t.dim)
-          .child(this.footerText()),
+          .flex_none()
+          .h(32)
+          .pl(12)
+          .pr(8)
+          .gap(8)
+          .items_center()
+          .border_t(1)
+          .border_color(t.border)
+          .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(this.footerText()))
+          .child(
+            this.iconButton(t, "od-refresh", "mods/pulls/refresh.svg", "Refresh", false, (_e, cx) => this.refreshAll(cx)),
+          ),
       );
   }
 }

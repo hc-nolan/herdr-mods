@@ -37,7 +37,7 @@ It can also be a side panel. The button for it comes from
 the children of the `panel-body` stack in your own layout:
 
 ```json
-{ "id": "builds", "type": "block", "content": { "mod": "builds", "props": { "bare": true } } }
+{ "id": "builds", "type": "block", "content": { "mod": "builds" } }
 ```
 
 ## Coming from onedev-builds

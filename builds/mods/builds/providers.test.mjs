@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { github } from "./github.js";
-import { forgejo } from "./forgejo.js";
+import { forgejo, toBuild } from "./forgejo.js";
 import { onedev } from "./onedev.js";
 
 test("forge.js matches the pulls mod's copy", () => {
@@ -91,4 +91,8 @@ test("an empty repo list lists nothing; all 404 is an error; a rejected token ke
   const provider = onedev(refused);
   await assert.rejects(provider.list("all", 10), /401/);
   assert.equal(provider.home(), "https://o.example");
+});
+
+test("a forgejo pull request run is labelled as one", () => {
+  assert.deepEqual(["#12", "main", "#a"].map((prettyref) => toBuild("me/a", { prettyref }).refName), ["PR #12", "main", "#a"]);
 });

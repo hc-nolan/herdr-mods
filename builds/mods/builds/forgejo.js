@@ -36,7 +36,8 @@ export function toBuild(repo, run) {
     number: run.index_in_repo,
     path: repo,
     jobName: run.workflow_id,
-    refName: run.prettyref ?? "",
+    // A pull request's run names it "#1"; say "PR #1", as OneDev's do.
+    refName: String(run.prettyref ?? "").replace(/^#(?=\d+$)/, "PR #"),
     commitHash: run.commit_sha,
     status,
     submitDate: time(run.created),

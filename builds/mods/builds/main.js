@@ -313,6 +313,8 @@ export default class Builds extends View {
   }
 
   buildDuration(build) {
+    // Time queued isn't time taken.
+    if (build.status === "WAITING" || build.status === "PENDING") return "";
     const start = Date.parse(build.runningDate || build.pendingDate || build.submitDate || "");
     if (!Number.isFinite(start)) return "";
     const end = Date.parse(build.finishDate || "");

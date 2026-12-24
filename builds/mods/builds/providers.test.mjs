@@ -59,11 +59,11 @@ test("onedev lists a running build once", async () => {
     readTextFile: async () => "server-url=https://o.example\naccess-token=t\n",
     fetch: async (url) => ({
       ok: true,
-      json: async () => (new URL(url).pathname === "/~api/builds" ? [{ id: 1, number: 2, projectId: 3 }] : []),
+      json: async () => ({ "/~api/builds": [{ id: 1, number: 2, projectId: 3 }], "/~api/projects": [{ id: 3, path: "a/b" }] })[new URL(url).pathname] ?? [],
     }),
   };
   const { builds } = await onedev(io).list("all", 10);
-  assert.deepEqual(builds.map((b) => [b.id, b.url]), [["od-1", "https://o.example/~projects/3/builds/2"]]);
+  assert.deepEqual(builds.map((b) => [b.id, b.url]), [["od-1", "https://o.example/a/b/~builds/2"]]);
 });
 
 test("cut-off results say so and keep running builds", async () => {

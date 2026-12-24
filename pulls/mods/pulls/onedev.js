@@ -1,6 +1,6 @@
 // OneDev pull requests, with the access token the `tod` CLI uses.
 
-import { getJson, todLogin, trimSlash } from "./forge.js";
+import { getJson, postJson, todLogin, trimSlash } from "./forge.js";
 
 export function onedev(io, options = {}) {
   let auth = null;
@@ -53,6 +53,14 @@ export function onedev(io, options = {}) {
       return !!(await signIn());
     },
     home: () => site,
+    // OneDev holds the strategy on the pull itself.
+    mergeMethod: async (pr) => pr.mergeStrategy,
+    async merge(pr) {
+      const login = await signIn();
+      if (!login) throw new Error("No OneDev config");
+      // The body is the merge's note.
+      await postJson(io, `${login.api}/pulls/${pr.requestId}/merge`, "", `Bearer ${login.token}`);
+    },
     async list(status, limit) {
       if (!(await signIn())) throw new Error("No OneDev config");
       const { web } = auth;
@@ -64,6 +72,7 @@ export function onedev(io, options = {}) {
         ...pr,
         source: "onedev",
         id: `od-${pr.id}`,
+        requestId: pr.id,
         path: projectPath(pr.targetProjectId),
         sourcePath: projectPath(pr.sourceProjectId ?? pr.targetProjectId),
         author: userName(pr.submitterId),

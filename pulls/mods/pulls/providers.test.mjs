@@ -125,3 +125,29 @@ test("forgejo pages by the server's cap, and a removed login is noticed", async 
   delete files["/h/.config/tod/config"];
   for (const p of providers) assert.equal(await p.available(), false);
 });
+
+test("each forge merges with the pull's method and guards the head where it can", async () => {
+  const sent = [];
+  const files = { "/h/.config/tea/config.yml": TEA, "/h/.config/tod/config": "server-url=https://o.example\naccess-token=t\n" };
+  const io = fakeIo({ files, exec: async (_c, args) => (sent.push(args.join(" ")), { code: 0, stdout: "{}" }) });
+  io.fetch = async (url, init) => {
+    if (init.method !== "POST") return ok({ default_merge_style: "squash" });
+    sent.push(`${url} ${init.body}`);
+    return { ok: true, json: async () => assert.fail("a merge reply was read") };
+  };
+  const pr = { path: "me/r", number: 2, head: "abc", requestId: 9, mergeStrategy: "SQUASH" };
+  for (const make of [onedev, github, forgejo]) {
+    const provider = make(io);
+    await provider.merge(pr, await provider.mergeMethod(pr));
+  }
+  assert.deepEqual(sent, [
+    'https://o.example/~api/pulls/9/merge ""',
+    "api -X PUT repos/me/r/pulls/2/merge -f merge_method=squash -f sha=abc",
+    'https://git.example/api/v1/repos/me/r/pulls/2/merge {"Do":"squash","head_commit_id":"abc"}',
+  ]);
+});
+
+test("a refused merge carries the forge's reason", async () => {
+  const io = fakeIo({ exec: async () => ({ code: 1, stderr: "gh: Pull Request is not mergeable (HTTP 405)\n" }) });
+  await assert.rejects(github(io).merge({ path: "me/r", number: 1 }, "MERGE"), /not mergeable/);
+});

@@ -66,6 +66,7 @@ From 700px wide, rows also show the comment count.
 
 ## Watch out
 
+- **It can merge pull requests**, after a confirming click.
 - **It reaches the network**, reads the access tokens in your `tod` and `tea`
   configs, and runs `gh`.
 - GitHub's search index lags, so keep only results whose state matches the tab.

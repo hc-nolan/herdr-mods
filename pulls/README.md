@@ -18,6 +18,14 @@ Props: `sources` (for example `["github"]`) to show only some forges; `api`,
 `web` and `configPath` for OneDev; `forgejo` (`{ "login", "configPath" }`) to
 pick a `tea` login other than the default.
 
+## Merging
+
+Open pulls that aren't drafts have a "Merge" button. The first click shows how it
+will merge and into which branch; the second does it. The method is the one the
+repository (GitHub, Forgejo) or the pull (OneDev) is set to. GitHub and Forgejo
+refuse if the branch has moved since it was listed. Branches are not deleted by
+the mod. A `tea` token needs write access to merge.
+
 ## Install
 
 From the repo root:

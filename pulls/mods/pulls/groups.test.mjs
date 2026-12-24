@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { groupPulls } from "./groups.js";
+import { groupPulls, mergeable } from "./groups.js";
 
 const pr = (id, rest = {}) => ({ id, author: "sam", ...rest });
 
@@ -25,4 +25,12 @@ test("merged and closed pulls stay in one list", () => {
   const pulls = [pr(1, { workInProgress: true }), pr(2)];
   assert.deepEqual(groupPulls(pulls, "merged", "Merged"), [{ key: "merged", label: "Merged", pulls }]);
   assert.deepEqual(groupPulls([], "merged", "Merged"), []);
+});
+
+test("merge is offered for open pulls you may merge", () => {
+  const open = { status: "OPEN" };
+  assert.deepEqual(
+    [open, { ...open, canMerge: true }, { ...open, canMerge: false }, { ...open, workInProgress: true }, { status: "MERGED" }].map(mergeable),
+    [true, true, false, false, false],
+  );
 });

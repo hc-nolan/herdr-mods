@@ -1,6 +1,6 @@
 // Forgejo pull requests, with the login the `tea` CLI saved. `tea` itself isn't run.
 
-import { getJson, mapLimit, teaLogin } from "./forge.js";
+import { getJson, mapLimit, postJson, teaLogin } from "./forge.js";
 
 const STATE = { open: "open", merged: "closed", discarded: "closed" };
 const STATUS = { open: "OPEN", merged: "MERGED", discarded: "DISCARDED" };
@@ -72,6 +72,16 @@ export function forgejo(io, options = {}) {
       return !!(await load());
     },
     home: () => (site ? `${site}/pulls` : ""),
+    async mergeMethod(pr) {
+      return (await get(`/repos/${pr.path}`)).default_merge_style || "merge";
+    },
+    async merge(pr, method) {
+      const login = await load();
+      if (!login) throw new Error("No tea login");
+      // Forgejo refuses if the branch has moved since it was listed.
+      const body = { Do: method, ...(pr.head ? { head_commit_id: pr.head } : {}) };
+      await postJson(io, `${login.url}/api/v1/repos/${pr.path}/pulls/${pr.number}/merge`, body, `token ${login.token}`);
+    },
     async list(status, limit) {
       if (!(await load())) throw new Error("No tea login");
       const login = auth;
@@ -100,6 +110,8 @@ export function forgejo(io, options = {}) {
           source: pr.head?.label || pr.head?.ref,
           target: pr.base?.ref,
           sourcePath: pr.head?.repo?.full_name,
+          head: pr.head?.sha,
+          canMerge: pr.base?.repo?.permissions?.push,
         });
       });
 
@@ -115,6 +127,8 @@ export function forgejo(io, options = {}) {
           url: issue.html_url,
           status: STATUS[status],
           path,
+          head: b?.head,
+          canMerge: b?.canMerge,
           sourcePath: b?.sourcePath ?? path,
           sourceBranch: b?.source,
           targetBranch: b?.target,

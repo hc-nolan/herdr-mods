@@ -13,7 +13,7 @@ import { theme, checking, exec, home, readTextFile, window, props, settings } fr
 import { onedev } from "./onedev.js";
 import { github } from "./github.js";
 import { forgejo } from "./forgejo.js";
-import { groupPulls } from "./groups.js";
+import { groupPulls, mergeable, methodLabel } from "./groups.js";
 
 const LIMIT = 100;
 // Ships with Herdr, so it is there whatever font the terminals use.
@@ -88,6 +88,8 @@ export default class Pulls extends View {
     this.seqs = {};
     this.started = {};
     this.detectSeq = 0;
+    // The one pull being merged or asked about: { id, stage: "asking" | "ready" | "merging" | "failed", method, error }.
+    this.merging = null;
     this.allPulls = [];
     this.pulls = [];
     this.updatedAt = null;
@@ -153,6 +155,73 @@ export default class Pulls extends View {
     this.collect();
     cx.notify();
     for (const s of added) this.refresh(s, cx);
+  }
+
+  /** First click: find out how it would merge, and ask. */
+  askMerge(pr, cx) {
+    if (this.merging?.stage === "merging") return;
+    const asked = (this.merging = { id: pr.id, stage: "asking" });
+    cx.notify();
+    cx.spawn(async (cx) => {
+      let next;
+      try {
+        next = { id: pr.id, stage: "ready", method: await this.provider(pr.source).mergeMethod(pr) };
+      } catch (e) {
+        next = { id: pr.id, stage: "failed", error: String(e?.message || e) };
+      }
+      if (this.merging !== asked) return;
+      this.merging = next;
+      cx.notify();
+    });
+  }
+
+  confirmMerge(pr, cx) {
+    if (this.merging?.id !== pr.id || this.merging.stage !== "ready") return;
+    const { method } = this.merging;
+    this.merging = { id: pr.id, stage: "merging", method };
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        await this.provider(pr.source).merge(pr, method);
+        this.merging = null;
+        const load = this.loads[pr.source];
+        this.loads[pr.source] = { ...load, pulls: load.pulls.filter((x) => x.id !== pr.id) };
+        this.collect();
+        this.refresh(pr.source, cx);
+      } catch (e) {
+        this.merging = { id: pr.id, stage: "failed", error: String(e?.message || e) };
+      }
+      cx.notify();
+    });
+  }
+
+  cancelMerge(cx) {
+    this.merging = null;
+    cx.notify();
+  }
+
+  link(t, id, label, color, onClick) {
+    return div()
+      .id(id)
+      .flex_none()
+      .text_color(color)
+      .cursor_pointer()
+      .hover((s) => s.text_color(t.accent))
+      .on_click(onClick)
+      .child(label);
+  }
+
+  mergeControls(t, pr) {
+    const state = this.merging?.id === pr.id ? this.merging : null;
+    const start = () => this.link(t, `od-merge-${pr.id}`, state ? "Retry" : "Merge", t.muted, (_e, cx) => this.askMerge(pr, cx));
+    if (!state) return start();
+    if (state.stage === "asking") return div().flex_none().child("Checking…");
+    if (state.stage === "merging") return div().flex_none().child("Merging…");
+    const cancel = this.link(t, `od-merge-cancel-${pr.id}`, "Cancel", t.muted, (_e, cx) => this.cancelMerge(cx));
+    const go = state.stage === "ready"
+      ? this.link(t, `od-merge-go-${pr.id}`, `${methodLabel(state.method)} into ${pr.targetBranch || "base"}?`, t.foreground, (_e, cx) => this.confirmMerge(pr, cx))
+      : start();
+    return h_flex().flex_none().gap(8).child(go).child(cancel);
   }
 
   provider(source) {
@@ -238,6 +307,7 @@ export default class Pulls extends View {
 
   setStatus(value, cx) {
     if (this.status === value) return;
+    if (this.merging?.stage !== "merging") this.merging = null;
     this.status = value;
     this.projectFilter = null;
     this.filterOpen = false;
@@ -563,7 +633,11 @@ export default class Pulls extends View {
               .when(comments > 0 && this.isWide(), (el) =>
                 el.child(div().flex_none().child(`${comments} comment${comments === 1 ? "" : "s"}`)),
               )
-              .child(div().flex_none().max_w(110).truncate().child(pr.author)),
+              .child(div().flex_none().max_w(110).truncate().child(pr.author))
+              .when(mergeable(pr), (el) => el.child(this.mergeControls(t, pr))),
+          )
+          .when(this.merging?.id === pr.id && this.merging.stage === "failed", (el) =>
+            el.child(div().text_size(11).text_color(t.blocked).child(this.merging.error)),
           ),
       );
   }

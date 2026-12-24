@@ -23,11 +23,7 @@ function errorDetail(text) {
   }
 }
 
-export async function getJson(io, url, params, authorization) {
-  const qs = params?.length ? `?${encodeQuery(params)}` : "";
-  const res = await io.fetch(`${url}${qs}`, {
-    headers: { Authorization: authorization, Accept: "application/json" },
-  });
+async function check(res) {
   if (!res.ok) {
     let detail = "";
     try {
@@ -39,7 +35,25 @@ export async function getJson(io, url, params, authorization) {
     error.status = res.status;
     throw error;
   }
-  return res.json();
+  return res;
+}
+
+export async function getJson(io, url, params, authorization) {
+  const qs = params?.length ? `?${encodeQuery(params)}` : "";
+  const res = await io.fetch(`${url}${qs}`, {
+    headers: { Authorization: authorization, Accept: "application/json" },
+  });
+  return (await check(res)).json();
+}
+
+/** POSTs `body` as JSON. The reply isn't read: merges answer with nothing. */
+export async function postJson(io, url, body, authorization) {
+  const res = await io.fetch(url, {
+    method: "POST",
+    headers: { Authorization: authorization, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  await check(res);
 }
 
 /** `fn` over `items`, at most `n` at a time, settled like Promise.allSettled. */

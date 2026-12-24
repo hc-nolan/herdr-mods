@@ -41,6 +41,15 @@ export function repoList(fixed, lookup) {
   };
 }
 
+/** One repository's pages for a filter. `fetchPage` takes a status, or null for the newest runs. */
+export async function fetchPages(fetchPage, filter, queries) {
+  if (filter !== "all") return Promise.all(queries[filter].map(fetchPage));
+  const first = await fetchPage(null);
+  if (!(first.total_count > (first.workflow_runs?.length ?? 0))) return [first];
+  // Running and waiting ones too, so an old one isn't pushed off the page.
+  return [first, ...(await Promise.all(queries.running.map(fetchPage)))];
+}
+
 /** One repository's pages as `{runs, more}`, a run found by two queries listed once. */
 export function pageRuns(pages, toBuild) {
   const runs = new Map(pages.flatMap((p) => p.workflow_runs ?? []).map((run) => [run.id, toBuild(run)]));

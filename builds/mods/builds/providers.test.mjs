@@ -28,7 +28,7 @@ test("github asks each repository, maps states and skips ones without Actions", 
     ["gh-1", "me/a", "FAILED", "2026-12-09"],
   ]);
   await github(io, { repos: ["me/a"] }).list("running", 10);
-  assert.deepEqual(asked.slice(-4).map((p) => p.split("&status=")[1]), ["in_progress", "queued", "waiting", "pending"]);
+  assert.deepEqual(asked.slice(-5).map((p) => p.split("&status=")[1]), ["in_progress", "queued", "requested", "waiting", "pending"]);
   assert.match((await github(io, { repos: ["me/a", "me/none"] }).list("all", 10)).error, /^me\/none: .*404/);
 });
 
@@ -95,4 +95,13 @@ test("an empty repo list lists nothing; all 404 is an error; a rejected token ke
 
 test("a forgejo pull request run is labelled as one", () => {
   assert.deepEqual(["#12", "main", "#a"].map((prettyref) => toBuild("me/a", { prettyref }).refName), ["PR #12", "main", "#a"]);
+});
+
+test("All asks for active runs only when the first page was cut off", async () => {
+  for (const [total, requests] of [[0, 1], [500, 6]]) {
+    let asked = 0;
+    const io = { exec: async () => (asked++, { code: 0, stdout: JSON.stringify({ total_count: total, workflow_runs: [] }) }) };
+    await github(io, { repos: ["me/a"] }).list("all", 10);
+    assert.equal(asked, requests);
+  }
 });

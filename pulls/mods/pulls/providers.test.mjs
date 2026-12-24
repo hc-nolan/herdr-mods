@@ -75,6 +75,7 @@ test("forgejo splits closed into merged and discarded, and fills in branches", a
     routes: (url, init) => {
       assert.equal(init.headers.Authorization, "token bbb");
       if (url.pathname === "/api/v1/repos/issues/search") return [issue(1, true), issue(2, false)];
+      if (url.pathname === "/api/v1/settings/api") return { max_response_items: 50 };
       details += 1;
       return { head: { label: "feat", repo: { full_name: "me/r" } }, base: { ref: "main" } };
     },
@@ -103,4 +104,24 @@ test("forgejo pages past merged pulls to find discarded ones, and reports failed
   const found = await forgejo(io).list("discarded", 10);
   assert.deepEqual(found.pulls.map((p) => p.id), ["fj-99"]);
   assert.match(found.error, /404/);
+});
+
+test("forgejo pages by the server's cap, and a removed login is noticed", async () => {
+  const files = { "/h/.config/tea/config.yml": TEA, "/h/.config/tod/config": "server-url=https://o.example\naccess-token=t\n" };
+  const issue = (id) => ({ id, number: id, updated_at: "2026-12-01", repository: { full_name: "me/r" }, pull_request: {} });
+  const io = fakeIo({
+    files,
+    routes: (url) => {
+      if (url.pathname === "/api/v1/settings/api") return { max_response_items: 2 };
+      if (url.pathname !== "/api/v1/repos/issues/search") return { head: {}, base: {} };
+      assert.equal(url.searchParams.get("limit"), "2");
+      return url.searchParams.get("page") === "1" ? [issue(1), issue(2)] : [issue(3)];
+    },
+  });
+  const providers = [forgejo(io), onedev(io)];
+  assert.equal((await providers[0].list("open", 10)).pulls.length, 3);
+  for (const p of providers) assert.equal(await p.available(), true);
+  delete files["/h/.config/tea/config.yml"];
+  delete files["/h/.config/tod/config"];
+  for (const p of providers) assert.equal(await p.available(), false);
 });

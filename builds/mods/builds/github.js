@@ -1,16 +1,14 @@
 // GitHub Actions runs through the `gh` CLI, for your most recently pushed repositories.
 
 import { ghAvailable } from "./forge.js";
-import { newest, pageRuns, repoList, runsAcross } from "./repos.js";
+import { fetchPages, newest, pageRuns, repoList, runsAcross } from "./repos.js";
 
 const REPOS = 10;
 const PER_REPO = 20;
 
 // What GitHub's `status` parameter takes for each filter. One value a request.
 const QUERIES = {
-  // "All" also asks for running ones, so an old one isn't pushed off the page.
-  all: [null, "in_progress"],
-  running: ["in_progress", "queued", "waiting", "pending"],
+  running: ["in_progress", "queued", "requested", "waiting", "pending"],
   failed: ["failure", "timed_out"],
   successful: ["success"],
   cancelled: ["cancelled"],
@@ -79,9 +77,8 @@ export function github(io, options = {}) {
     home: () => "https://github.com",
     async list(filter, limit) {
       const found = await runsAcross(await repos(), async (repo) => {
-        const pages = await Promise.all(
-          QUERIES[filter].map((q) => api(`repos/${repo}/actions/runs?per_page=${PER_REPO}${q ? `&status=${q}` : ""}`)),
-        );
+        const page = (q) => api(`repos/${repo}/actions/runs?per_page=${PER_REPO}${q ? `&status=${q}` : ""}`);
+        const pages = await fetchPages(page, filter, QUERIES);
         return pageRuns(pages, (run) => toBuild(repo, run));
       }, Array.isArray(options.repos));
       return { builds: newest(found.builds, limit), capped: found.more || found.builds.length > limit, error: found.error };

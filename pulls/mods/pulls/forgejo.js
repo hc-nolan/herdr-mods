@@ -4,7 +4,7 @@ import { getJson, mapLimit, teaLogin } from "./forge.js";
 
 const STATE = { open: "open", merged: "closed", discarded: "closed" };
 const STATUS = { open: "OPEN", merged: "MERGED", discarded: "DISCARDED" };
-// The server's default page size ceiling.
+// What is asked for; a server may cap pages lower.
 const PAGE = 50;
 // "closed" mixes merged and discarded, so finding enough of one can take a few pages.
 const MAX_PAGES = 5;
@@ -28,18 +28,32 @@ export function forgejo(io, options = {}) {
   };
 
   /** One search, paged until it has `limit` pulls of this status, or MAX_PAGES. */
-  async function search(status, limit, scope) {
+  async function search(status, limit, scope, size) {
     const matches = [];
     for (let page = 1; page <= MAX_PAGES; page++) {
       const issues = await get("/repos/issues/search", [
-        ["type", "pulls"], ["state", STATE[status]], ["sort", "recentupdate"], ["limit", PAGE], ["page", page], scope,
+        ["type", "pulls"], ["state", STATE[status]], ["sort", "recentupdate"], ["limit", size], ["page", page], scope,
       ]);
       // "closed" covers merged and discarded alike.
       matches.push(...issues.filter((i) => status === "open" || !!i.pull_request?.merged === (status === "merged")));
-      if (issues.length < PAGE) return { matches, more: false };
+      if (issues.length < size) return { matches, more: false };
       if (matches.length >= limit) break;
     }
     return { matches, more: true };
+  }
+
+  // Asked once a server. Without the answer, assume it allows what is asked.
+  let pages = null;
+  async function pageSize() {
+    if (pages?.url !== auth.url) {
+      const url = auth.url;
+      try {
+        pages = { url, size: Math.min(PAGE, (await get("/settings/api")).max_response_items || PAGE) };
+      } catch {
+        return PAGE;
+      }
+    }
+    return pages.size;
   }
 
   async function load() {
@@ -52,14 +66,19 @@ export function forgejo(io, options = {}) {
     id: "forgejo",
     label: "Forgejo",
     interval: 30000,
-    available: async () => !!(await load()),
+    // Read afresh: a login removed or changed since is noticed here.
+    available: async () => {
+      auth = null;
+      return !!(await load());
+    },
     home: () => (site ? `${site}/pulls` : ""),
     async list(status, limit) {
       if (!(await load())) throw new Error("No tea login");
       const login = auth;
       login.user ||= (await get("/user")).login;
       const scopes = [["owner", login.user], ...["created", "assigned", "mentioned", "review_requested"].map((s) => [s, true])];
-      const searches = await Promise.allSettled(scopes.map((scope) => search(status, limit, scope)));
+      const size = await pageSize();
+      const searches = await Promise.allSettled(scopes.map((scope) => search(status, limit, scope, size)));
       const done = searches.filter((s) => s.status === "fulfilled");
       const failed = searches.find((s) => s.status === "rejected");
       if (!done.length) throw failed.reason;

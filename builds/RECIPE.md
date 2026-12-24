@@ -65,8 +65,9 @@ Below 1100px rows become cards. Status chips: Running in `working`, Passed in
 
 - **It reaches the network**, reads the access tokens in your `tod` and `tea`
   configs, and runs `gh`.
-- GitHub limits requests by the hour. Each refresh makes, per repository: two for
-  All, four for Running, two for Failed, one for Passed or Cancelled.
+- GitHub limits requests by the hour. Each refresh makes, per repository: one for
+  All (six if it has more than 20 runs), five for Running, two for Failed, one for
+  Passed or Cancelled.
 - OneDev's All asks for both the unfiltered and the running builds and merges
   them, so a long-running build is not lost past the first 100.
 - The stock tab bar has no button for it in the side panel.

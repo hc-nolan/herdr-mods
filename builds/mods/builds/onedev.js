@@ -49,6 +49,8 @@ export function onedev(io, options = {}) {
     label: "OneDev",
     interval: 10000,
     async available() {
+      // Read afresh: a login removed or changed since is noticed here.
+      auth = null;
       return !!(await signIn());
     },
     home: () => site,

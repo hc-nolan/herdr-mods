@@ -61,7 +61,7 @@ test("onedev names projects and authors, and links to the pull", async () => {
   const provider = onedev(io);
   assert.equal(await provider.available(), true);
   const [pr] = (await provider.list("open", 10)).pulls;
-  assert.deepEqual([pr.id, pr.path, pr.author, pr.url], ["od-1", "a/b", "sam", "https://o.example/~projects/3/pulls/7"]);
+  assert.deepEqual([pr.id, pr.path, pr.author, pr.url], ["od-1", "a/b", "sam", "https://o.example/a/b/~pulls/7"]);
 });
 
 test("forgejo splits closed into merged and discarded, and fills in branches", async () => {

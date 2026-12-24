@@ -38,6 +38,11 @@ export function onedev(io, options = {}) {
   }
 
   const projectPath = (id) => projects.get(id)?.path || projects.get(id)?.name || `project ${id}`;
+  // OneDev's pages are under the project's path. Without it there is only the front page.
+  const pageUrl = (web, id, number) => {
+    const path = projects.get(id)?.path;
+    return path ? `${web}/${path}/~builds/${number}` : web;
+  };
   const userName = (id) => {
     if (id === -1) return "system";
     return users.get(id)?.name || users.get(id)?.fullName || (id == null ? "unknown" : `user ${id}`);
@@ -72,7 +77,7 @@ export function onedev(io, options = {}) {
         id: `od-${b.id}`,
         path: projectPath(b.projectId),
         author: userName(b.submitterId),
-        url: `${web}/~projects/${b.projectId}/builds/${b.number}`,
+        url: pageUrl(web, b.projectId, b.number),
       }));
       return { builds, capped: done.some((r) => r.value.length >= limit), error: failed ? String(failed.reason?.message || failed.reason) : null };
     },

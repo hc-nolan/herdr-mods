@@ -37,7 +37,7 @@ remove something, delete its symlink.
 `layouts/dev-panels.json` puts `tree-side` and `herdr-tabs` together with side
 panels for files, changes, pull requests and builds. `just install dev-panels`
 installs it and the four mods it places; switch to it with `layout.switch`
-(Ctrl+Shift+L). The theme is `just install afterglow`, then pick it in Settings.
+(Ctrl+Shift+L). The theme is [Afterglow](themes/afterglow/RECIPE.md).
 
 `just install all` installs everything.
 

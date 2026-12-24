@@ -1,11 +1,9 @@
-// The sidebar's rows, built from where the tabs are: folders nested by path, each
-// followed by its tabs. Herdr's spaces only say which machine a tab is on. Pure,
-// so it can be tested without Herdr.
+// The sidebar's rows: a file tree per chosen root, plus one per folder outside
+// every root that has a terminal, with each tab under its folder. Herdr's spaces
+// only say which machine a tab is on. Pure, so it can be tested without Herdr.
 //
 // A tab: { id, space, machine, folder, title, program, status, active }. `folder` is "" for
 // a tab with no terminal folder (a mod pane).
-
-import { arrange, sharedParents, folderKey } from "./tree.js";
 
 const RANK = ["blocked", "done", "working", "idle"];
 export const urgent = (tabs) => RANK.find((s) => tabs.some((t) => t.status === s)) ?? null;
@@ -46,59 +44,108 @@ export function tabsOf(spaces, panes) {
   }));
 }
 
-const order = (a, b) => (a.machine ?? "").localeCompare(b.machine ?? "")
-  || Number(!a.folder) - Number(!b.folder) || (a.folder < b.folder ? -1 : a.folder > b.folder ? 1 : 0);
+export const DEFAULT_ROOTS = ["~"];
+const trim = (path) => path.replace(/(?!^)\/+$/, "");
+export const dirname = (path) => trim(path).replace(/\/[^/]*$/, "") || "/";
+export const folderKey = (machine, folder) => JSON.stringify([machine ?? null, trim(folder)]);
+const join = (dir, name) => `${dir === "/" ? "" : dir}/${name}`;
+const under = (path, root) => path === root || path.startsWith(root === "/" ? "/" : `${root}/`);
+const compare = (a, b) => a.localeCompare(b);
 
-function label(folder, parent, home) {
-  if (!folder) return "Other";
-  if (folder === home) return "~";
-  if (parent && folder.startsWith(`${parent}/`)) return folder.slice(parent.length + 1);
-  return folder.split("/").pop() || "/";
+// A root as it is kept, shared by every machine: "~/..." inside the home folder.
+export const rootEntry = (path, home) => home && under(path, home) ? `~${path.slice(home.length)}` : path;
+export const rootPath = (entry, home) => !entry.startsWith("~") ? trim(entry)
+  : home ? trim(home + entry.slice(1)) : null;
+
+// "/", the home folder and everything above it would swallow every other folder.
+const tooHigh = (folder, home) => folder === "/" || Boolean(home && under(home, folder));
+
+// The top folders of one machine, and which of them each tab belongs to.
+function topsOf(tabs, roots, listings, machine, home) {
+  const chosen = [...new Set(roots.map((r) => rootPath(r, home)).filter(Boolean))]
+    .filter((path) => !listings.get(folderKey(machine, path))?.missing || tabs.some((t) => under(t.folder, path)));
+  const outside = [];
+  const stray = [...new Set(tabs.map((t) => t.folder).filter((f) => f && !chosen.some((r) => under(f, r))))];
+  for (const folder of stray.sort(compare)) {
+    if (!outside.some((top) => !tooHigh(top, home) && under(folder, top))) outside.push(folder);
+  }
+  const tops = [...chosen.map((path) => ({ path, chosen: true, tabs: [] })),
+    ...outside.map((path) => ({ path, chosen: false, tabs: [] }))];
+  for (const tab of tabs) {
+    if (!tab.folder) continue;
+    // The deepest one: a root inside another keeps its terminals to itself.
+    tops.filter((top) => under(tab.folder, top.path))
+      .sort((a, b) => b.path.length - a.path.length)[0].tabs.push(tab);
+  }
+  return tops;
 }
 
-// `pins`: folder keys kept with no tabs. `git`: folder key -> { repo, linked }.
-// `folded`: folder keys. Returns folder rows ({ type: "folder", ... }) and tab rows
-// ({ type: "tab", ... }) depth first; what's inside a folded folder is left out.
-// A folder row is `here` when the shown tab is in it (or inside it, once folded),
-// for where tab rows aren't drawn; `active` only when folding hides that tab.
-export function folderRows(tabs, { pins = [], git = {}, homes = {}, folded = new Set() } = {}) {
-  const at = new Map();
-  const folder = (machine, path) => {
-    const key = folderKey(machine, path);
-    if (!at.has(key)) {
-      const g = git[key] ?? null;
-      at.set(key, { id: key, key, machine, folder: path, g, repo: g?.repo ?? null,
-        linked: Boolean(g?.linked), tabs: [] });
+// `listings`: folder key -> { entries: [{ name, dir }], missing, limited }.
+// `open`: row id -> what the person chose; else a top folder and the way to a
+// terminal are open. Returns the rows depth first ({ type: "folder" | "tab" |
+// "file" | "files" | "note" }) and `wanted`, the folder keys that need listing.
+export function treeRows(tabs, { machines = [null], roots = DEFAULT_ROOTS, listings = new Map(),
+  homes = {}, git = {}, open = {}, hidden = false, limit = 5000 } = {}) {
+  const rows = [];
+  const wanted = new Set();
+  for (const machine of machines) {
+    const home = homes[machine ?? ""];
+    const mine = tabs.filter((t) => t.machine === machine);
+    const walk = (top, path, label, depth, inside) => {
+      if (rows.length >= limit || depth > 40) return;
+      const key = folderKey(machine, path);
+      const id = JSON.stringify([machine, top.path, path]);
+      const expanded = open[id] ?? (depth === 0 || inside.length > 0);
+      const direct = inside.filter((t) => t.folder === path);
+      // Files show only where a terminal is; top folders are listed to see they exist.
+      if ((expanded && direct.length) || depth === 0) wanted.add(key);
+      rows.push({ type: "folder", id, key, machine, folder: path, label, depth, folded: !expanded,
+        top: depth === 0, g: git[key] ?? null, direct: direct.map((t) => t.id), count: inside.length,
+        status: urgent(inside), active: !expanded && inside.some((t) => t.active),
+        here: (expanded ? direct : inside).some((t) => t.active),
+        spaces: [...new Set(inside.map((t) => t.space))], first: (direct[0] ?? inside[0]) ?? null });
+      if (!expanded) return;
+      for (const tab of direct) rows.push({ ...tab, type: "tab", depth: depth + 1 });
+      const listing = direct.length ? listings.get(key) : null;
+      // Only folders with a terminal in or below them show, listed or not.
+      const below = new Map();
+      const start = path === "/" ? 1 : path.length + 1;
+      for (const tab of inside) {
+        if (tab.folder === path) continue;
+        const name = tab.folder.slice(start).split("/")[0];
+        if (!below.has(name)) below.set(name, []);
+        below.get(name).push(tab);
+      }
+      const shown = (e) => hidden || !e.name.startsWith(".");
+      const listed = listing?.entries ?? [];
+      for (const name of [...below.keys()].sort(compare)) {
+        walk(top, join(path, name), name, depth + 1, below.get(name));
+      }
+      const files = listed.filter((e) => !e.dir && shown(e)).sort((a, b) => compare(a.name, b.name));
+      // Files stay hidden until asked for; the row that shows them also hides them.
+      const toggle = `files-${id}`, all = Boolean(open[toggle]);
+      if (files.length) rows.push({ type: "files", id: toggle, machine, count: files.length, folded: !all, depth: depth + 1 });
+      for (const e of all ? files : []) {
+        if (rows.length >= limit) return;
+        const file = join(path, e.name);
+        rows.push({ type: "file", id: JSON.stringify([machine, top.path, file]), machine, path: file,
+          name: e.name, depth: depth + 1 });
+      }
+      const note = !direct.length ? null : !listing ? "Loading\u2026" : listing.limited && all ? "More not listed" : null;
+      if (note) rows.push({ type: "note", id: `note-${id}`, machine, text: note, depth: depth + 1 });
+    };
+    for (const top of topsOf(mine, roots, listings, machine, home)) {
+      walk(top, top.path, rootEntry(top.path, home), 0, top.tabs);
     }
-    return at.get(key);
-  };
-  for (const tab of tabs) folder(tab.machine, tab.folder).tabs.push(tab);
-  for (const key of pins) folder(...JSON.parse(key));
-  // A folder two others sit directly in gets a row of its own, level by level.
-  for (;;) {
-    const missing = [...sharedParents([...at.values()], homes).values()].filter((g) => !g.exists);
-    if (!missing.length) break;
-    for (const g of missing) folder(g.machine, g.folder);
+    const loose = mine.filter((t) => !t.folder);
+    if (!loose.length) continue;
+    const id = JSON.stringify([machine, "", ""]);
+    const expanded = open[id] ?? true;
+    rows.push({ type: "folder", id, key: folderKey(machine, ""), machine, folder: "", label: "Other",
+      depth: 0, folded: !expanded, top: true, g: null, direct: loose.map((t) => t.id), count: loose.length,
+      status: urgent(loose), active: !expanded && loose.some((t) => t.active),
+      here: loose.some((t) => t.active), spaces: [...new Set(loose.map((t) => t.space))], first: loose[0] });
+    if (expanded) for (const tab of loose) rows.push({ ...tab, type: "tab", depth: 1 });
   }
-  const nested = arrange([...at.values()].sort(order), homes);
-  const out = [];
-  const above = []; // the folders over the current one
-  let hidden = Infinity; // rows deeper than this are inside a folded folder
-  nested.forEach((f, i) => {
-    above.length = f.depth;
-    const parent = above[f.depth - 1];
-    above.push(f);
-    if (f.depth > hidden) return;
-    const inside = [...f.tabs];
-    for (let j = i + 1; j < nested.length && nested[j].depth > f.depth; j++) inside.push(...nested[j].tabs);
-    const closed = folded.has(f.key);
-    hidden = closed ? f.depth : Infinity;
-    out.push({ ...f, type: "folder", folded: closed, status: urgent(inside),
-      active: closed && inside.some((t) => t.active),
-      here: (closed ? inside : f.tabs).some((t) => t.active),
-      spaces: [...new Set(inside.map((t) => t.space))], first: inside[0] ?? null,
-      label: label(f.folder, f.tree ? null : parent?.folder, homes[f.machine ?? ""]) });
-    if (!closed) for (const tab of f.tabs) out.push({ ...tab, type: "tab", depth: f.depth + 1 });
-  });
-  return out;
+  return { rows, wanted };
 }

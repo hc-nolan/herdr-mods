@@ -6,7 +6,8 @@ Licensed under the Apache License, Version 2.0 (see LICENSE).
 This repository includes work derived from the mods and layouts shipped with
 Herdr (herdr-app), also licensed under the Apache License, Version 2.0:
 
-- tree-side/mods/tree-side is derived from the sheet-side mod
+- tree-side/mods/tree-side is derived from the sheet-side mod, and its folder
+  listing (files.js) from the files mod
 - herdr-tabs/mods/herdr-tabs is derived from the sheet-tabs mod
 - terminal-list/mods/terminal-list is derived from the sheet-side mod
 - layouts/dev-panels.json is derived from the main layout

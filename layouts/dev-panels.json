@@ -169,6 +169,29 @@
         }
       ]
     },
+    "tree_hidden": {
+      "kind": "choice",
+      "label": "Hidden files",
+      "description": "Dot files in the sidebar tree.",
+      "default": "hide",
+      "choices": [
+        { "value": "hide", "label": "Hide" },
+        { "value": "show", "label": "Show" }
+      ]
+    },
+    "tree_editor": {
+      "kind": "choice",
+      "label": "Editor",
+      "description": "What a file in the sidebar tree opens in.",
+      "default": "env",
+      "choices": [
+        { "value": "env", "label": "$EDITOR" },
+        { "value": "nvim", "label": "Neovim" },
+        { "value": "vim", "label": "Vim" },
+        { "value": "hx", "label": "Helix" },
+        { "value": "nano", "label": "nano" }
+      ]
+    },
     "space_marks": {
       "kind": "choice",
       "label": "Space marks",

@@ -77,7 +77,9 @@ export default class AgentUsage extends View {
         console.warn(`agent-usage: ${on ?? "local"}: ${error.message}`);
       }
     }));
-    this.targets = targets;
+    // Before the first listing, this computer's own name is still among them.
+    const host = this.reports.get(null)?.host;
+    this.targets = targets.filter((on) => on === null || on !== host);
     this.busy = false;
     cx.notify();
   }

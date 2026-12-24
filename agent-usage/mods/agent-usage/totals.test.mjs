@@ -40,7 +40,8 @@ test("an old report ages out instead of counting as today", () => {
   const old = report(1, 5);
   const { spend } = totals([old], new Date(2026, 2, 11, 12).getTime()).claude;
   assert.deepEqual([spend.today, spend.week, spend.days[5]], [0, 5, 5]);
-  assert.equal(totals([old], new Date(2026, 2, 20, 12).getTime()).claude.spend.week, 0);
+  const gone = totals([old], new Date(2026, 2, 20, 12).getTime()).claude.spend;
+  assert.deepEqual([gone.week, gone.recorded], [0, false]);
 });
 
 test("money", () => {

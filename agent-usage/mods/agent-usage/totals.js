@@ -28,9 +28,9 @@ export function totals(reports, now) {
     }
     return limits;
   };
-  const spend = (key, recording) => {
+  const spend = (key) => {
     const days = dates.map((date) => reports.reduce((sum, r) => sum + (r[key]?.[date] ?? 0), 0));
-    return { days, today: days[6], week: days.reduce((a, b) => a + b, 0), recorded: reports.some((r) => r[recording]) };
+    return { days, today: days[6], week: days.reduce((a, b) => a + b, 0), recorded: days.some((usd) => usd > 0) };
   };
   const expired = (w) => w.resets_at * 1000 <= now;
   const claude = latest("limits");
@@ -41,8 +41,8 @@ export function totals(reports, now) {
   // the fetch is failing, which must not look like 0%.
   for (const [name, w] of Object.entries(opencode)) if (expired(w)) delete opencode[name];
   return {
-    claude: { limits: claude, spend: spend("days", "recording") },
-    opencode: { limits: opencode, spend: spend("go_days", "go_recording") },
+    claude: { limits: claude, spend: spend("days") },
+    opencode: { limits: opencode, spend: spend("go_days") },
   };
 }
 

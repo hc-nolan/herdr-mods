@@ -61,12 +61,13 @@ always counted, so the same list works on each of them.
 - **Cost** is Claude Code's and Pi's own estimates at API prices, not a bill.
   Only interactive Claude Code sessions run a statusline, so `claude -p` is not
   counted, and neither are other providers' models. On the Pi side, only
-  `opencode-go` model calls count, each once even if a
-  fork copied it. Pi session files are read incrementally, so old
-  sessions do not slow the report down.
+  `opencode-go` model calls count, each once even if a fork copied it. Pi
+  session files are read incrementally, so old sessions do not slow the report
+  down.
 - Counting starts when you add the Claude statusline. A session already running
   then has its whole cost counted on that day. Pi spend counts the sessions
-  already on disk. Deleting a Pi session file removes its spend from the week.
+  already on disk. Deleting a Pi session file removes its spend from the week,
+  unless a fork still holds a copy.
 - Each machine has a mark: a green square when it has recorded spend in the last
   7 days, a red chip when it has not or cannot be reached. The last spend of an
   unreachable one stays in the total, under the days it was spent, until the app
@@ -82,14 +83,15 @@ average rate since the window began:
 - **Yellow:** between 90% and 110%.
 - **Red:** at 110% or more.
 
-Past 100%, "lasts" says how long the rest will go at that rate.
+When that is past 100%, "lasts" says how long the rest will go at that rate.
 
 - **Used up:** the whole tile is solid red, only when you are blocked.
 - **Untouched:** 0%, empty, with the tick still showing time passed. A Claude
   window past its reset also reads 0%, without a tick or reset time until a
   session reports the next one.
 - **No data:** no fill and no tick, so a failed fetch never looks like 0%.
-  OpenCode's last limits stand in for a failing one for 10 minutes. Spend reads
+  OpenCode's last limits stand in for a failing fetch for 10 minutes, and for
+  another 10 if the machine that fetched them cannot be reached. Spend reads
   `$-.--` when none was recorded in 7 days.
 
 The monthly window is taken to start on the same day of the month before its

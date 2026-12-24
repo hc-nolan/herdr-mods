@@ -18,9 +18,10 @@ the bottom edge marks the time passed.
 
 **How it behaves:** reloads every minute while the window is visible. The fill's
 color is the use projected at the reset, at the average rate so far: green
-(`ansi2`) to 90%, yellow (`ansi3`) to 110%, the blocked color from there. Past
-100% a bold "lasts …" shows. Labels and reset times are muted, the figures in
-the foreground color.
+(`ansi2`) to 90%, yellow (`ansi3`) to 110%, the blocked color from there. When that
+is past 100% a bold "lasts …" shows. Labels, reset times and "no
+data" are muted, the figures in the foreground color; on a used-up tile all of it
+is.
 At 100% the whole tile is the blocked color and says "used up".
 Without data a tile says "no data" with no fill or tick, and spend says "$-.--".
 A machine that is unreachable or has recorded no spend in 7 days is a chip in the blocked
@@ -39,7 +40,7 @@ come from `https://opencode.ai/inference/go/v1/usage` with the OpenCode Go key
 from `OPENCODE_API_KEY` or `~/.config/claude/opencode-go.key`. Pi spend is
 read from `~/.pi/agent/sessions` (or `PI_CODING_AGENT_DIR` /
 `PI_CODING_AGENT_SESSION_DIR`), incrementally per file, counting `opencode-go`
-turns.
+model calls.
 
 **Watch out:** Pi forks copy entries with their ids, and its summaries name no
 provider: count ids once and follow `model_change`. `cost.total_cost_usd` is a running total per session, so count

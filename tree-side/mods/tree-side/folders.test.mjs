@@ -106,3 +106,15 @@ test("status marks and paths don't name a tab", () => {
   assert.equal(tabTitle({ name: "1" }, { title: "[ ! ] Fix it", program }), "Fix it");
   assert.equal(tabTitle({ name: "1" }, { title: "C:\\Users\\u", program }), "zsh");
 });
+
+test("files carry git marks, and a deleted one keeps its row", () => {
+  const list = listings({ "/home/u": [file("a"), file("b")] });
+  const marks = new Map([[folderKey(null, "/home/u"), { a: "M", c: "D", ".d": "D" }]]);
+  const here = [tab("t", "/home/u")];
+  const closed = build(here, { listings: list, marks });
+  assert.deepEqual([...closed.opened], [folderKey(null, "/home/u")]);
+  assert.equal(closed.rows.at(-1).count, 3);
+  const { rows } = build(here, { listings: list, marks, open: { [closed.rows.at(-1).id]: true } });
+  assert.deepEqual(rows.filter((r) => r.type === "file").map((r) => [r.name, r.mark, r.gone]),
+    [["a", "M", false], ["b", null, false], ["c", "D", true]]);
+});

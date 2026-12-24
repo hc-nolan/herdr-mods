@@ -3,3 +3,4 @@ gpui-kit.d.ts
 jsconfig.json
 
 .claude/
+__pycache__/

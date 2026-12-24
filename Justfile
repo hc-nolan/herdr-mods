@@ -49,6 +49,7 @@ check:
     set -euo pipefail
     cd "{{justfile_directory()}}"
     git ls-files -co --exclude-standard '*.test.mjs' | xargs node --test
+    git ls-files -co --exclude-standard '*_test.py' | xargs uvx pytest -q -p no:cacheprovider
     for mod in $(git ls-files -co --exclude-standard '*/mod.json'); do
         herdr-app check "$(dirname "$mod")"
     done

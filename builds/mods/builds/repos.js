@@ -2,14 +2,23 @@
 
 import { mapLimit } from "./forge.js";
 
-export async function runsAcross(repos, fetchRuns) {
-  const results = await mapLimit(repos, 5, fetchRuns);
-  // Actions turned off in a repository answers 404.
-  const failed = results.find((r) => r.status === "rejected" && r.reason?.status !== 404);
+export async function runsAcross(repos, fetchRuns, named = false) {
+  const results = await mapLimit(repos, 5, async (repo) => {
+    try {
+      return await fetchRuns(repo);
+    } catch (e) {
+      // Actions turned off answers 404. For a repository the person named, that is worth saying.
+      if (e.status !== 404) throw e;
+      if (named) throw new Error(`${repo}: ${e.message}`);
+      return { runs: [], more: false };
+    }
+  });
+  const failed = results.find((r) => r.status === "rejected");
   const done = results.filter((r) => r.status === "fulfilled");
   if (!done.length && failed) throw failed.reason;
   return {
-    builds: done.flatMap((r) => r.value),
+    builds: done.flatMap((r) => r.value.runs),
+    more: done.some((r) => r.value.more),
     error: failed ? String(failed.reason?.message || failed.reason) : null,
   };
 }
@@ -28,6 +37,14 @@ export function repoList(fixed, lookup) {
   };
 }
 
+/** One repository's pages as `{runs, more}`, a run found by two queries listed once. */
+export function pageRuns(pages, toBuild) {
+  const runs = new Map(pages.flatMap((p) => p.workflow_runs ?? []).map((run) => [run.id, toBuild(run)]));
+  return { runs: [...runs.values()], more: pages.some((p) => p.total_count > (p.workflow_runs?.length ?? 0)) };
+}
+
+/** Running and waiting first, so the limit never drops them, then newest. */
 export function newest(list, limit) {
-  return list.sort((a, b) => String(b.submitDate).localeCompare(String(a.submitDate))).slice(0, limit);
+  const rank = (b) => (b.status === "RUNNING" || b.status === "WAITING" ? 0 : 1);
+  return list.sort((a, b) => rank(a) - rank(b) || String(b.submitDate).localeCompare(String(a.submitDate))).slice(0, limit);
 }

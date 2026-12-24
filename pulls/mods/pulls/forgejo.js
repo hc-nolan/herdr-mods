@@ -6,6 +6,8 @@ const STATE = { open: "open", merged: "closed", discarded: "closed" };
 const STATUS = { open: "OPEN", merged: "MERGED", discarded: "DISCARDED" };
 // The server's default page size ceiling.
 const PAGE = 50;
+// "closed" mixes merged and discarded, so finding enough of one can take a few pages.
+const MAX_PAGES = 5;
 
 export function forgejo(io, options = {}) {
   let auth = null;
@@ -13,13 +15,30 @@ export function forgejo(io, options = {}) {
   const branches = new Map();
 
   const get = async (path, params) => {
+    const login = (auth ??= await teaLogin(io, options));
+    if (!login) throw new Error("No tea login");
     try {
-      return await getJson(io, `${auth.url}/api/v1${path}`, params, `token ${auth.token}`);
+      return await getJson(io, `${login.url}/api/v1${path}`, params, `token ${login.token}`);
     } catch (e) {
       if (e.status === 401) auth = null;
       throw e;
     }
   };
+
+  /** One search, paged until it has `limit` pulls of this status, or MAX_PAGES. */
+  async function search(status, limit, scope) {
+    const matches = [];
+    for (let page = 1; page <= MAX_PAGES; page++) {
+      const issues = await get("/repos/issues/search", [
+        ["type", "pulls"], ["state", STATE[status]], ["sort", "recentupdate"], ["limit", PAGE], ["page", page], scope,
+      ]);
+      // "closed" covers merged and discarded alike.
+      matches.push(...issues.filter((i) => status === "open" || !!i.pull_request?.merged === (status === "merged")));
+      if (issues.length < PAGE) return { matches, more: false };
+      if (matches.length >= limit) break;
+    }
+    return { matches, more: true };
+  }
 
   async function load() {
     auth ??= await teaLogin(io, options);
@@ -34,29 +53,22 @@ export function forgejo(io, options = {}) {
     home: () => (auth ? `${auth.url}/pulls` : ""),
     async list(status, limit) {
       if (!(await load())) throw new Error("No tea login");
-      auth.user ||= (await get("/user")).login;
-      const scopes = [["owner", auth.user], ...["created", "assigned", "mentioned", "review_requested"].map((s) => [s, true])];
-      const searches = await Promise.allSettled(
-        scopes.map((scope) =>
-          get("/repos/issues/search", [["type", "pulls"], ["state", STATE[status]], ["sort", "recentupdate"], ["limit", PAGE], scope]),
-        ),
-      );
+      const login = auth;
+      login.user ||= (await get("/user")).login;
+      const scopes = [["owner", login.user], ...["created", "assigned", "mentioned", "review_requested"].map((s) => [s, true])];
+      const searches = await Promise.allSettled(scopes.map((scope) => search(status, limit, scope)));
       const done = searches.filter((s) => s.status === "fulfilled");
       const failed = searches.find((s) => s.status === "rejected");
       if (!done.length) throw failed.reason;
 
       const found = new Map();
       for (const { value } of done) {
-        for (const issue of value) {
-          // "closed" covers merged and discarded alike.
-          if (status !== "open" && !!issue.pull_request?.merged !== (status === "merged")) continue;
-          found.set(issue.id, issue);
-        }
+        for (const issue of value.matches) found.set(issue.id, issue);
       }
       const newest = [...found.values()].sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)));
       const shown = newest.slice(0, limit);
 
-      await mapLimit(shown, 6, async (issue) => {
+      const details = await mapLimit(shown, 6, async (issue) => {
         const repo = issue.repository.full_name;
         const key = `${repo}#${issue.number}`;
         if (branches.get(key)?.at === issue.updated_at) return;
@@ -69,6 +81,7 @@ export function forgejo(io, options = {}) {
         });
       });
 
+      const broken = failed ?? details.find((d) => d.status === "rejected");
       const pulls = shown.map((issue) => {
         const path = issue.repository.full_name;
         const b = branches.get(`${path}#${issue.number}`);
@@ -92,8 +105,8 @@ export function forgejo(io, options = {}) {
       });
       return {
         pulls,
-        capped: newest.length > limit || done.some((s) => s.value.length >= PAGE),
-        error: failed ? String(failed.reason?.message || failed.reason) : null,
+        capped: newest.length > limit || done.some((s) => s.value.more),
+        error: broken ? String(broken.reason?.message || broken.reason) : null,
       };
     },
   };

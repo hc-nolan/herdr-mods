@@ -9,8 +9,10 @@ export function onedev(io, options = {}) {
   let metaAt = 0;
 
   const get = async (path, params) => {
+    const login = (auth ??= await todLogin(io, options));
+    if (!login) throw new Error("No OneDev config");
     try {
-      return await getJson(io, `${auth.api}${path}`, params, `Bearer ${auth.token}`);
+      return await getJson(io, `${login.api}${path}`, params, `Bearer ${login.token}`);
     } catch (e) {
       // A replaced token is picked up from the config on the next try.
       if (e.status === 401) auth = null;

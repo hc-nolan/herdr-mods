@@ -75,7 +75,7 @@ export function parseTeaLogins(text) {
   let inside = false;
   let current = null;
   for (const line of String(text || "").split(/\r?\n/)) {
-    if (/^\S/.test(line)) {
+    if (/^[^\s-]/.test(line)) {
       inside = /^logins:/.test(line);
       current = null;
       continue;

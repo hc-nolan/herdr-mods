@@ -28,7 +28,8 @@ test("github asks each repository, maps states and skips ones without Actions", 
     ["gh-1", "me/a", "FAILED", "2026-12-09"],
   ]);
   await github(io, { repos: ["me/a"] }).list("running", 10);
-  assert.deepEqual(asked.slice(-2).map((p) => p.split("&status=")[1]), ["in_progress", "queued"]);
+  assert.deepEqual(asked.slice(-4).map((p) => p.split("&status=")[1]), ["in_progress", "queued", "waiting", "pending"]);
+  assert.match((await github(io, { repos: ["me/a", "me/none"] }).list("all", 10)).error, /^me\/none: .*404/);
 });
 
 test("github reports an error when every repository fails", async () => {
@@ -63,4 +64,13 @@ test("onedev lists a running build once", async () => {
   };
   const { builds } = await onedev(io).list("all", 10);
   assert.deepEqual(builds.map((b) => [b.id, b.url]), [["od-1", "https://o.example/~projects/3/builds/2"]]);
+});
+
+test("cut-off results say so and keep running builds", async () => {
+  const run = (id, status) => ({ id, status, conclusion: "success", created_at: `2026-12-0${id}` });
+  const io = {
+    exec: async () => ({ code: 0, stdout: JSON.stringify({ total_count: 500, workflow_runs: [run(1, "in_progress"), run(2, "completed")] }) }),
+  };
+  const found = await github(io, { repos: ["me/a"] }).list("all", 1);
+  assert.deepEqual([found.capped, found.builds.map((b) => b.status)], [true, ["RUNNING"]]);
 });

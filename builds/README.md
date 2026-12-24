@@ -11,6 +11,9 @@ A forge shows up once it is set up. One that isn't has no buttons and no errors.
 | GitHub | `gh auth login` | runs the `gh` CLI |
 | Forgejo | `tea login add` | the URL and token in `~/.config/tea/config.yml`; `tea` itself isn't run |
 
+For Forgejo, log `tea` in with an access token. An OAuth login's token can expire,
+since only `tea` itself would refresh it.
+
 For GitHub and Forgejo it lists the runs of your 10 most recently updated
 repositories. To choose them: `"github": { "repos": ["owner/name"] }`, or the
 same under `"forgejo"`.

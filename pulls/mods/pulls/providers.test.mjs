@@ -86,3 +86,21 @@ test("forgejo splits closed into merged and discarded, and fills in branches", a
   await provider.list("merged", 10);
   assert.equal(details, 2);
 });
+
+test("tea logins at column 0 are read", () => {
+  assert.equal(parseTeaLogins("logins:\n- name: a\n  url: u\n  token: t\nx: 1\n")[0].token, "t");
+});
+
+test("forgejo pages past merged pulls to find discarded ones, and reports failed lookups", async () => {
+  const issue = (id, merged) => ({ id, number: id, updated_at: "2026-12-01", repository: { full_name: "me/r" }, pull_request: { merged } });
+  const io = fakeIo({
+    files: { "/h/.config/tea/config.yml": TEA },
+    routes: (url) => {
+      if (url.pathname !== "/api/v1/repos/issues/search") return null;
+      return url.searchParams.get("page") === "1" ? Array.from({ length: 50 }, (_, i) => issue(i + 1, true)) : [issue(99, false)];
+    },
+  });
+  const found = await forgejo(io).list("discarded", 10);
+  assert.deepEqual(found.pulls.map((p) => p.id), ["fj-99"]);
+  assert.match(found.error, /404/);
+});

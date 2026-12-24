@@ -1,13 +1,14 @@
 // Forgejo Actions runs, with the login the `tea` CLI saved. `tea` itself isn't run.
 
 import { getJson, teaLogin } from "./forge.js";
-import { newest, repoList, runsAcross } from "./repos.js";
+import { newest, pageRuns, repoList, runsAcross } from "./repos.js";
 
 const REPOS = 10;
 const PER_REPO = 20;
 
 const QUERIES = {
-  all: [null],
+  // "All" also asks for running ones, so an old one isn't pushed off the page.
+  all: [null, "running"],
   running: ["running", "waiting", "blocked"],
   failed: ["failure"],
   successful: ["success"],
@@ -50,8 +51,10 @@ export function toBuild(repo, run) {
 export function forgejo(io, options = {}) {
   let auth = null;
   const get = async (path, params) => {
+    const login = (auth ??= await teaLogin(io, options));
+    if (!login) throw new Error("No tea login");
     try {
-      return await getJson(io, `${auth.url}/api/v1${path}`, params, `token ${auth.token}`);
+      return await getJson(io, `${login.url}/api/v1${path}`, params, `token ${login.token}`);
     } catch (e) {
       if (e.status === 401) auth = null;
       throw e;
@@ -83,9 +86,9 @@ export function forgejo(io, options = {}) {
             get(`/repos/${repo}/actions/runs`, [["limit", PER_REPO], ...(q ? [["status", q]] : [])]),
           ),
         );
-        return pages.flatMap((p) => p.workflow_runs ?? []).map((run) => toBuild(repo, run));
-      });
-      return { builds: newest(found.builds, limit), capped: found.builds.length > limit, error: found.error };
+        return pageRuns(pages, (run) => toBuild(repo, run));
+      }, !!options.repos?.length);
+      return { builds: newest(found.builds, limit), capped: found.more || found.builds.length > limit, error: found.error };
     },
   };
 }

@@ -11,6 +11,9 @@ A forge shows up once it is set up. One that isn't has no buttons and no errors.
 | GitHub | `gh auth login` | runs the `gh` CLI |
 | Forgejo | `tea login add` | the URL and token in `~/.config/tea/config.yml`; `tea` itself isn't run |
 
+For Forgejo, log `tea` in with an access token. An OAuth login's token can expire,
+since only `tea` itself would refresh it.
+
 Props: `sources` (for example `["github"]`) to show only some forges; `api`,
 `web` and `configPath` for OneDev; `forgejo` (`{ "login", "configPath" }`) to
 pick a `tea` login other than the default.

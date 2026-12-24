@@ -91,6 +91,7 @@ export default class Pulls extends View {
     // Each source loads and fails on its own, so one being down never hides the others.
     this.loads = {};
     this.seqs = {};
+    this.started = {};
     this.allPulls = [];
     this.pulls = [];
     this.updatedAt = null;
@@ -115,7 +116,9 @@ export default class Pulls extends View {
       // A forge signed into since the panel opened shows up within a minute.
       if ((ticks * 15000) % 60000 === 0) cx.spawn((cx) => this.detect(cx));
       for (const source of this.sources) {
-        if ((ticks * 15000) % this.provider(source).interval === 0) this.refresh(source, cx);
+        if ((ticks * 15000) % this.provider(source).interval !== 0) continue;
+        // A slow forge is waited for; one silent for two minutes is asked again.
+        if (Date.now() - (this.started[source] ?? 0) > 120000) this.refresh(source, cx);
       }
     });
     cx.spawn((cx) => this.detect(cx));
@@ -153,6 +156,7 @@ export default class Pulls extends View {
 
   async reload(source, cx) {
     const seq = ++this.seqs[source];
+    this.started[source] = Date.now();
     let next;
     try {
       const { pulls, capped, error } = await this.provider(source).list(this.status, LIMIT);
@@ -161,6 +165,7 @@ export default class Pulls extends View {
       next = { ...this.loads[source], error: String(e?.message || e), loading: false };
     }
     if (seq !== this.seqs[source]) return;
+    this.started[source] = 0;
     this.loads[source] = next;
     if (!next.error) this.updatedAt = new Date();
     this.collect();

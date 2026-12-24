@@ -1,15 +1,16 @@
 // GitHub Actions runs through the `gh` CLI, for your most recently pushed repositories.
 
 import { ghAvailable } from "./forge.js";
-import { newest, repoList, runsAcross } from "./repos.js";
+import { newest, pageRuns, repoList, runsAcross } from "./repos.js";
 
 const REPOS = 10;
 const PER_REPO = 20;
 
 // What GitHub's `status` parameter takes for each filter. One value a request.
 const QUERIES = {
-  all: [null],
-  running: ["in_progress", "queued"],
+  // "All" also asks for running ones, so an old one isn't pushed off the page.
+  all: [null, "in_progress"],
+  running: ["in_progress", "queued", "waiting", "pending"],
   failed: ["failure", "timed_out"],
   successful: ["success"],
   cancelled: ["cancelled"],
@@ -81,9 +82,9 @@ export function github(io, options = {}) {
         const pages = await Promise.all(
           QUERIES[filter].map((q) => api(`repos/${repo}/actions/runs?per_page=${PER_REPO}${q ? `&status=${q}` : ""}`)),
         );
-        return pages.flatMap((p) => p.workflow_runs ?? []).map((run) => toBuild(repo, run));
-      });
-      return { builds: newest(found.builds, limit), capped: found.builds.length > limit, error: found.error };
+        return pageRuns(pages, (run) => toBuild(repo, run));
+      }, !!options.repos?.length);
+      return { builds: newest(found.builds, limit), capped: found.more || found.builds.length > limit, error: found.error };
     },
   };
 }

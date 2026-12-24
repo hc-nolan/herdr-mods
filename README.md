@@ -8,8 +8,8 @@ Take only the ones you want: each mod works on its own.
 | [tree-side](tree-side) | Sidebar with a file tree and your terminals in it | `git` |
 | [herdr-tabs](herdr-tabs) | Tab bar with side panel buttons | |
 | [tmux-leader](tmux-leader) | tmux-style prefix key menu | a key binding |
-| [onedev-pulls](onedev-pulls) | Pull requests from OneDev and GitHub | `tod` config, `gh` |
-| [onedev-builds](onedev-builds) | OneDev build status | `tod` config |
+| [pulls](pulls) | Pull requests from OneDev, GitHub and Forgejo | one of `tod` config, `gh`, `tea` config |
+| [builds](builds) | Builds from OneDev, GitHub Actions and Forgejo Actions | one of `tod` config, `gh`, `tea` config |
 | [terminal-list](terminal-list) | Agents and terminals in the sidebar, working or idle | a layout block |
 | [agent-usage](agent-usage) | Claude Code and Pi limits and spend along the bottom | `python3`, a layout block, a statusline edit, an optional OpenCode Go key for Pi limits |
 | [unlock-peek](unlock-peek) | Pops up a terminal named `unlock` for a passphrase prompt | a layout block |

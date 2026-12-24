@@ -1,0 +1,15 @@
+{
+  "place": "none",
+  "title": "Pull Requests",
+  "palette": [
+    {
+      "title": "Pull requests",
+      "command": "tab.new",
+      "args": {
+        "name": "PRs",
+        "mod": "pulls"
+      },
+      "words": "onedev github forgejo gitea pull requests pr merge review"
+    }
+  ]
+}

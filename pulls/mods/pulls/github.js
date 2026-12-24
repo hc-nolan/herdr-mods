@@ -1,6 +1,38 @@
 // GitHub pull requests through the `gh` CLI, in the shape main.js draws.
 // No Herdr imports here, so node can test it.
 
+import { ghAvailable } from "./forge.js";
+
+export function github(io) {
+  return {
+    id: "github",
+    label: "GitHub",
+    // GitHub counts requests against an hourly limit, so it is asked less often.
+    interval: 60000,
+    available: () => ghAvailable(io),
+    home: () => "https://github.com/pulls",
+    mergeMethod: async (pr) => pr.mergeStrategy || "MERGE",
+    async merge(pr, method) {
+      const args = ["api", "-X", "PUT", `repos/${pr.path}/pulls/${pr.number}/merge`, "-f", `merge_method=${method.toLowerCase()}`];
+      // GitHub refuses if the branch has moved since it was listed.
+      if (pr.head) args.push("-f", `sha=${pr.head}`);
+      const result = await io.exec("gh", args, { timeout: 30000 });
+      if (result.code !== 0) throw new Error(String(result.stderr || `gh exited with ${result.code}`).replace(/\s+/g, " ").trim().slice(0, 200));
+    },
+    async list(status, limit) {
+      let result;
+      try {
+        result = await io.exec("gh", pullsArgs(status, limit), { timeout: 20000 });
+      } catch (e) {
+        throw new Error(`Couldn't run gh: ${String(e?.message || e)}`);
+      }
+      const found = parsePulls(result, status, limit);
+      if (found.failed) throw new Error(found.error);
+      return found;
+    },
+  };
+}
+
 const STATE = {
   open: "is:open",
   merged: "is:merged",
@@ -19,7 +51,7 @@ const QUERY = `query($own:String!,$involved:String!,$review:String!,$n:Int!){
 }
 fragment pr on PullRequest{
   id number title url state isDraft updatedAt headRefName baseRefName
-  author{login} repository{nameWithOwner} headRepository{nameWithOwner}
+  headRefOid author{login} repository{nameWithOwner viewerPermission viewerDefaultMergeMethod} headRepository{nameWithOwner}
   autoMergeRequest{enabledAt} comments{totalCount}
 }`;
 
@@ -42,6 +74,9 @@ function toPull(node) {
     url: node.url,
     status: node.state === "CLOSED" ? "DISCARDED" : node.state,
     path,
+    head: node.headRefOid,
+    canMerge: ["ADMIN", "MAINTAIN", "WRITE"].includes(node.repository?.viewerPermission),
+    mergeStrategy: node.repository?.viewerDefaultMergeMethod,
     // Null once a fork is deleted.
     sourcePath: node.headRepository?.nameWithOwner ?? path,
     sourceBranch: node.headRefName,

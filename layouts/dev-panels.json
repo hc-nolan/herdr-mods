@@ -400,20 +400,14 @@
                           "id": "pulls",
                           "type": "block",
                           "content": {
-                            "mod": "onedev-pulls",
-                            "props": {
-                              "bare": true
-                            }
+                            "mod": "pulls"
                           }
                         },
                         {
                           "id": "builds",
                           "type": "block",
                           "content": {
-                            "mod": "onedev-builds",
-                            "props": {
-                              "bare": true
-                            }
+                            "mod": "builds"
                           }
                         }
                       ],

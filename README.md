@@ -13,6 +13,7 @@ Take only the ones you want: each mod works on its own.
 | [terminal-list](terminal-list) | Agents and terminals in the sidebar, working or idle | a layout block |
 | [agent-usage](agent-usage) | Claude Code and Pi limits and spend along the bottom | `python3`, a layout block, a statusline edit, an optional OpenCode Go key for Pi limits |
 | [unlock-peek](unlock-peek) | Pops up a terminal named `unlock` for a passphrase prompt | a layout block |
+| [agent-brain-graph](agent-brain-graph) | A graph of your agents' memory | [agent-brain](https://github.com/hc-nolan/agent-brain) running |
 
 ## Install
 

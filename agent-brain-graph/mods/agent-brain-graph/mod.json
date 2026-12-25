@@ -1,0 +1,12 @@
+{
+  "place": "none",
+  "title": "Agent Brain Graph",
+  "palette": [
+    {
+      "title": "Agent Brain: Memory Graph",
+      "command": "tab.new",
+      "args": { "name": "Memory", "mod": "agent-brain-graph" },
+      "words": "agent brain memory graph engram facts doctrine episodes sessions recall"
+    }
+  ]
+}

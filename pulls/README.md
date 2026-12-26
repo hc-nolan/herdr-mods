@@ -21,7 +21,9 @@ pick a `tea` login other than the default.
 ## Stale
 
 An open pull with no activity for over 30 days is listed in the Stale tab instead
-of Open, and goes back on new activity. Nothing changes on the forge.
+of Open, and goes back on new activity. Nothing changes on the forge. Both tabs
+come from the same newest 100 open pulls per forge, so past that the oldest ones
+are in neither.
 
 ## Merging
 

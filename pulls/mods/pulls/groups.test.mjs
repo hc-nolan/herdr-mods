@@ -48,3 +48,10 @@ test("open pulls quiet for over 30 days are in Stale instead of Open", () => {
   assert.deepEqual([ids("open"), ids("stale")], [[1, 4, 5], [2, 3]]);
   assert.deepEqual(ids("merged"), [1, 2, 3, 4, 5]);
 });
+
+test("exactly 30 days, or an unreadable date, is not stale", () => {
+  const now = Date.parse("2026-12-31T00:00:00Z");
+  const pulls = [pr(1, { submitDate: "2026-12-01T00:00:00Z" }), pr(2, { lastActivity: { date: "garbage" } })];
+  assert.deepEqual(inTab(pulls, "stale", now), []);
+  assert.deepEqual(inTab(pulls, "open", now), pulls);
+});

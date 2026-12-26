@@ -90,6 +90,8 @@ export default class Pulls extends View {
     this.allPulls = [];
     this.pulls = [];
     this.updatedAt = null;
+    // When the tabs were last split, so the list and the footer agree on what is stale.
+    this.now = Date.now();
     this.searchInput = InputState.new({ placeholder: "Search pulls, branches, projects" });
     this.searchInput.on("change", (_e, cx) => {
       this.search = this.searchInput.value();
@@ -253,12 +255,13 @@ export default class Pulls extends View {
 
   /** A source's pulls that belong in this tab. */
   listed(source) {
-    return inTab(this.loads[source].pulls, this.status);
+    return inTab(this.loads[source].pulls, this.status, this.now);
   }
 
   /** One list out of every source, latest activity first. */
   collect() {
     const time = (pr) => new Date(activityDate(pr) ?? 0).getTime() || 0;
+    this.now = Date.now();
     this.allPulls = this.sources.flatMap((s) => this.listed(s)).sort((a, b) => time(b) - time(a));
     const settled = this.sources.every((s) => !this.loads[s].loading && !this.loads[s].error);
     if (settled && this.projectFilter && !this.allPulls.some((pr) => pr.path === this.projectFilter)) {
@@ -707,8 +710,15 @@ export default class Pulls extends View {
     else if (waiting.length) empty = "Loading pull requests…";
     else if (this.search.trim() || this.projectFilter) empty = "No pulls match these filters.";
     else if (failed.length === shown.length) return body;
-    else empty = `No ${this.statusWord()} pull requests${failed.length || this.sourceFilter ? ` on ${shown.filter((s) => !failed.includes(s)).map((x) => this.sourceLabel(x)).join(" or ")}` : ""}.`;
+    else empty = `No ${this.statusWord()} pull requests${failed.length || this.sourceFilter ? ` on ${shown.filter((s) => !failed.includes(s)).map((x) => this.sourceLabel(x)).join(" or ")}` : ""}${this.staleNote(shown)}.`;
     return body.child(div().px(8).py(16).text_size(12).text_color(t.muted).child(empty));
+  }
+
+  /** Where the open pulls went, for an Open tab that has none. */
+  staleNote(shown) {
+    if (this.status !== "open") return "";
+    const n = shown.reduce((sum, s) => sum + inTab(this.loads[s].pulls, "stale", this.now).length, 0);
+    return n ? `; ${n} ${n === 1 ? "is" : "are"} in Stale` : "";
   }
 
   shownSources() {

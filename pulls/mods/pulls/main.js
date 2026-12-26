@@ -189,6 +189,8 @@ export default class Pulls extends View {
         this.refresh(pr.source, cx);
       } catch (e) {
         this.merging = { id: pr.id, stage: "failed", error: String(e?.message || e) };
+        // A push since the list was loaded is refused: reload, so Retry asks about what is there now.
+        this.refresh(pr.source, cx);
       }
       cx.notify();
     });

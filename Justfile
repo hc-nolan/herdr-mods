@@ -1,6 +1,6 @@
 home := env_var_or_default("HERDR_APP_HOME", env_var("HOME") / ".config/herdr-app")
 
-# Symlink the named mods, layouts or themes into Herdr (`all` for everything,
+# Symlink the named mods, layouts or themes into Herdr (`all` for the public ones,
 # no names to list them). Never touches keys.json or settings.json.
 install *names:
     #!/usr/bin/env bash
@@ -20,7 +20,13 @@ install *names:
         for name in "${!items[@]}"; do kind="${items[$name]#"$name"/}"; printf '  %-14s %s\n' "$name" "${kind%%/*}"; done | sort -b -k2,2 -k1,1
         exit 0
     fi
-    [[ "${queue[*]}" == all ]] && queue=("${!items[@]}")
+    # `all` leaves out what only works for the author (a private app behind it).
+    if [[ "${queue[*]}" == all ]]; then
+        queue=()
+        for name in "${!items[@]}"; do
+            [[ " hyperfix-tasks main-tasks " == *" $name "* ]] || queue+=("$name")
+        done
+    fi
     for name in "${queue[@]}"; do
         [[ -n "${items[$name]:-}" ]] || { echo "unknown name: $name" >&2; exit 1; }
     done

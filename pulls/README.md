@@ -18,6 +18,11 @@ Props: `sources` (for example `["github"]`) to show only some forges; `api`,
 `web` and `configPath` for OneDev; `forgejo` (`{ "login", "configPath" }`) to
 pick a `tea` login other than the default.
 
+## Stale
+
+An open pull with no activity for over 30 days is listed in the Stale tab instead
+of Open, and goes back on new activity. Nothing changes on the forge.
+
 ## Merging
 
 Open pulls that aren't drafts have a "Merge" button. The first click shows how it

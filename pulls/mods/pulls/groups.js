@@ -23,6 +23,20 @@ export function groupPulls(pulls, status, label) {
     .filter((group) => group.pulls.length);
 }
 
+const STALE_AFTER = 30 * 86400000;
+
+/** When something last happened to a pull. */
+export const activityDate = (pr) => pr.lastActivity?.date || pr.closeDate || pr.submitDate;
+
+/** A pull with no activity for over 30 days. One without a readable date isn't. */
+export const isStale = (pr, now) => now - new Date(activityDate(pr) || NaN).getTime() > STALE_AFTER;
+
+/** The pulls a tab lists. Stale ones are open pulls set aside: in Stale, and not in Open. */
+export function inTab(pulls, status, now = Date.now()) {
+  if (status !== "open" && status !== "stale") return pulls;
+  return pulls.filter((pr) => isStale(pr, now) === (status === "stale"));
+}
+
 /** Whether to offer Merge: an open pull that isn't a draft, where the forge doesn't say you can't. */
 export const mergeable = (pr) => pr.status === "OPEN" && !pr.workInProgress && pr.canMerge !== false;
 

@@ -13,7 +13,7 @@ import { theme, checking, exec, home, readTextFile, window, props, settings } fr
 import { onedev } from "./onedev.js";
 import { github } from "./github.js";
 import { forgejo } from "./forgejo.js";
-import { groupPulls, mergeable, methodLabel } from "./groups.js";
+import { activityDate, groupPulls, inTab, mergeable, methodLabel } from "./groups.js";
 
 const LIMIT = 100;
 // Ships with Herdr, so it is there whatever font the terminals use.
@@ -23,6 +23,7 @@ const STATUSES = [
   ["open", "Open"],
   ["merged", "Merged"],
   ["discarded", "Closed"],
+  ["stale", "Stale"],
 ];
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -60,10 +61,6 @@ function statusLabel(status) {
   if (status === "MERGED") return "Merged";
   if (status === "DISCARDED") return "Closed";
   return String(status || "").toLowerCase();
-}
-
-function activityDate(pr) {
-  return pr.lastActivity?.date || pr.closeDate || pr.submitDate;
 }
 
 export default class Pulls extends View {
@@ -241,7 +238,7 @@ export default class Pulls extends View {
     this.started[source] = Date.now();
     let next;
     try {
-      const { pulls, capped, error } = await this.provider(source).list(this.status, LIMIT);
+      const { pulls, capped, error } = await this.provider(source).list(this.status === "stale" ? "open" : this.status, LIMIT);
       next = { pulls, capped, error, loading: false };
     } catch (e) {
       next = { ...this.loads[source], error: String(e?.message || e), loading: false };
@@ -254,10 +251,15 @@ export default class Pulls extends View {
     cx.notify();
   }
 
+  /** A source's pulls that belong in this tab. */
+  listed(source) {
+    return inTab(this.loads[source].pulls, this.status);
+  }
+
   /** One list out of every source, latest activity first. */
   collect() {
     const time = (pr) => new Date(activityDate(pr) ?? 0).getTime() || 0;
-    this.allPulls = this.sources.flatMap((s) => this.loads[s].pulls).sort((a, b) => time(b) - time(a));
+    this.allPulls = this.sources.flatMap((s) => this.listed(s)).sort((a, b) => time(b) - time(a));
     const settled = this.sources.every((s) => !this.loads[s].loading && !this.loads[s].error);
     if (settled && this.projectFilter && !this.allPulls.some((pr) => pr.path === this.projectFilter)) {
       this.projectFilter = null;
@@ -308,9 +310,15 @@ export default class Pulls extends View {
   setStatus(value, cx) {
     if (this.status === value) return;
     if (this.merging?.stage !== "merging") this.merging = null;
+    const sameFetch = [this.status, value].every((s) => s === "open" || s === "stale");
     this.status = value;
     this.projectFilter = null;
     this.filterOpen = false;
+    if (sameFetch) {
+      this.collect();
+      cx.notify();
+      return;
+    }
     this.allPulls = [];
     this.pulls = [];
     this.resetLoads();
@@ -714,7 +722,7 @@ export default class Pulls extends View {
   footerText() {
     const bits = [];
     const shown = this.shownSources();
-    const total = shown.reduce((n, s) => n + this.loads[s].pulls.length, 0);
+    const total = shown.reduce((n, s) => n + this.listed(s).length, 0);
     const all = `${shown.some((s) => this.loads[s].capped) ? "latest " : ""}${total} ${this.statusWord()} ${total === 1 ? "pull" : "pulls"}`;
     bits.push(this.pulls.length === total ? all : `${this.pulls.length} shown of ${all}`);
     if (this.projectFilter) bits.push(`project ${this.projectFilter}`);

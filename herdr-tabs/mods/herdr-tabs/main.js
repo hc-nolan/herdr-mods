@@ -3,11 +3,14 @@ import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { Button, h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, checking, run, openOverlay, closeOverlay, props, theme, window, shared, setShared, layout, settings } from "herdr";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
+import { RAIL, extraPanels, panelList } from "./panels.js";
 
 
 // Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.
 const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim();
 const TAB_HEIGHT = 35;
+// What an open side panel always leaves the terminal.
+const MAIN_MIN = 240;
 
 // A tab Herdr named (unnamed, or after its program) follows its agent's live
 // title, as the agents list does; a name the person gave stays.
@@ -58,6 +61,7 @@ export default class Tabs extends View {
       this.menu.focus.focus();
       return;
     }
+    if (props()?.part === "rail") return;
     this.pressed = null;
     this.scroll = ScrollHandle.new();
     this.swipe = { acc: 0, steps: 0, at: 0, last: 0 };
@@ -139,6 +143,19 @@ export default class Tabs extends View {
     }
   }
 
+  // A panel wider than the window allows is cut off on the right, with its
+  // divider out of reach: shrink it. The tab row is as wide as what is under it.
+  fitPanel(root, panel) {
+    const width = panel?.size?.px;
+    if (!panel || panel.hidden || !width || !this.rowWidth) return;
+    const beside = ["sheet-left-margin", "sheet-right-margin", RAIL]
+      .map(id => findNode(root, id))
+      .reduce((sum, node) => sum + (node && !node.hidden ? node.size?.px ?? 0 : 0), 0);
+    const room = Math.floor(this.rowWidth / settings().zoom - beside - MAIN_MIN);
+    const fit = Math.max(room, panel.min ?? 0);
+    if (width > fit) run("layout.resize", { id: "panel", px: fit });
+  }
+
   // One tab per wheel notch. A touchpad or smooth-scrolling mouse sends many
   // small events per gesture: a short swipe or one smoothed notch (about
   // 25 px) switches one tab, a longer swipe keeps going a tab per 60 px, at
@@ -217,8 +234,26 @@ export default class Tabs extends View {
       }));
   }
 
+  // The panel buttons as a column of icons, for a block at the window's right edge.
+  renderRail(t) {
+    const root = layout(), panel = findNode(root, "panel"), body = findNode(root, "panel-body");
+    const open = shownPanel(panel, body);
+    return v_flex().id("panel-rail-buttons").size_full().pt(8).gap(12).items_center()
+      .children(panelList(root, extraPanels(root)).map(({ id, label, icon }) => {
+        const on = open === id;
+        return div().id(`panel-${id}`).size(34).flex_none().flex().items_center().justify_center().rounded(8)
+          .accessibility_label(label).tooltip(label)
+          .when(on, el => el.bg(t.selected)).text_color(on ? t.foreground : t.muted)
+          .hover(s => s.bg(t.hover).text_color(t.foreground))
+          // The tab row watches the layout and saves the choice for this space.
+          .on_click((_e, cx) => this.showPanel(on ? null : id, cx))
+          .child(svg(icon).size(17));
+      }));
+  }
+
   render(cx) {
     const t = theme();
+    if (props()?.part === "rail") return this.renderRail(t);
     if (this.menu) return this.renderMenu(t);
     const space = spaces().find(p => p.active);
     const shown = space?.tabs ?? [];
@@ -241,11 +276,12 @@ export default class Tabs extends View {
       this.selectedIndex = active;
       if (active >= 0) this.scroll.scroll_to_item(active);
     }
-    // Panels beyond the built-in ones: [{ id, label, icon, width }] from the layout's props.
-    const extra = props()?.panels ?? [];
-    // PRs and Builds are offered only where the layout places them.
-    const placed = ["pulls", "builds"].filter(id => findNode(findNode(root, "panel-body"), id));
-    const enabled = [...new Set([...(shared("workspace.panels") ?? ["files", "changes"]), ...extra.map(panel => panel.id), ...placed])];
+    const extra = extraPanels(root);
+    const panels = panelList(root, extra);
+    const enabled = panels.map(panel => panel.id);
+    // A layout with a rail has the buttons there, not in this row.
+    const rail = findNode(root, RAIL);
+    const buttons = rail && !rail.hidden ? [] : panels;
     const windows = w?.platform === "windows";
     const rowWidth = (this.rowWidth ?? Infinity) / settings().zoom;
     const captions = w?.buttons ? 3 * (windows ? 28 : 22) + 2 * 8 + 16 : 0;
@@ -256,9 +292,8 @@ export default class Tabs extends View {
     const captionWidth = w?.buttons && compact ? 3 * 20 + 2 * 4 : captions;
     const tabRoom = rowWidth - left - right - restore - captionWidth - 28;
     // Keep room for the active tab before giving any of it to the panels.
-    const panelWidths = (enabled.includes("files") ? 64 : 0) + (enabled.includes("changes") ? 86 : 0) + extra.reduce((sum, panel) => sum + (panel.width ?? 72), 0) + (enabled.includes("pulls") ? 54 : 0) + (enabled.includes("builds") ? 70 : 0);
-    const panelIds = ["files", "changes", ...extra.map(panel => panel.id), "pulls", "builds"];
-    const iconWidths = enabled.filter(panel => panelIds.includes(panel)).length * 32;
+    const panelWidths = buttons.reduce((sum, panel) => sum + panel.width, 0);
+    const iconWidths = buttons.length * 32;
     const panelLabels = tabRoom >= 110 + panelWidths;
     const panelIcons = panelLabels || tabRoom >= 110 + iconWidths;
     const tabWidth = tabRoom - (panelLabels ? panelWidths : panelIcons ? iconWidths : 0);
@@ -339,6 +374,7 @@ export default class Tabs extends View {
       .child(globalThis.window.paint_path(rect, Background.linear_gradient(side === "left" ? 270 : 90, `${t.chrome}00`, t.chrome)).absolute().top(0).left(0).size_full());
     const panel = findNode(root, "panel"), body = findNode(root, "panel-body");
     this.syncPanel(space, panel, body, enabled, cx);
+    this.fitPanel(root, panel);
     const panelButton = (id, label, icon) => {
       const on = panel && !panel.hidden && body?.active === id;
       return h_flex().id(`panel-${id}`).h(28).px(9).gap(6).flex_none().items_center().rounded(7)
@@ -375,11 +411,7 @@ export default class Tabs extends View {
         .child(button("tab-new", svg("mods/workspace-chrome/plus.svg").size(15), "New tab", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }))))
       .child(div().flex_1())
       .child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center()
-        .when(panelIcons && enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
-        .when(panelIcons && enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
-        .when(panelIcons, el => el.children(extra.map(panel => panelButton(panel.id, panel.label, panel.icon))))
-        .when(panelIcons && enabled.includes("pulls"), el => el.child(panelButton("pulls", "PRs", "mods/pulls/icon.svg")))
-        .when(panelIcons && enabled.includes("builds"), el => el.child(panelButton("builds", "Builds", "mods/builds/icon.svg")))
+        .when(panelIcons, el => el.children(buttons.map(panel => panelButton(panel.id, panel.label, panel.icon))))
         .when(w?.buttons, el => el.child(h_flex().ml(compact ? 0 : 16).gap(compact ? 4 : 8).flex_none()
           .child(button("minimize", windowIcon("min"), "Minimize", () => run("window.minimize"), !windows, captionSize))
           .child(button("maximize", windowIcon(w.maximized ? "restore" : "max"), w.maximized ? "Restore" : "Maximize", () => run("window.maximize"), !windows, captionSize))

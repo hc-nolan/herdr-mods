@@ -442,11 +442,16 @@
               }
             },
             {
-              "id": "sheet-right-margin",
-              "type": "row",
-              "children": [],
+              "id": "panel-rail",
+              "type": "block",
+              "content": {
+                "mod": "herdr-tabs",
+                "props": {
+                  "part": "rail"
+                }
+              },
               "size": {
-                "px": 8
+                "px": 44
               }
             }
           ],

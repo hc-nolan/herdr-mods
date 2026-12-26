@@ -10,6 +10,15 @@ export const CLEAR = "#00000000";
 // A character's width in an 11px monospace font, near enough to fit names.
 export const CHAR = 6.6;
 
+/** `amount` of `hex` over `under`, solid so it can still be faded later. */
+function mix(hex, under, amount) {
+  const rgb = (value) => [1, 3, 5].map((i) => parseInt(value.slice(i, i + 2), 16));
+  const below = rgb(under);
+  return "#" + rgb(hex)
+    .map((part, i) => Math.round(part * amount + below[i] * (1 - amount)).toString(16).padStart(2, "0"))
+    .join("");
+}
+
 export function colors() {
   const t = theme();
   const of = (name, hex) => t[name] || hex;
@@ -18,27 +27,31 @@ export function colors() {
   const label = of("muted", "#949494");
   const bar = of("chrome", "#151515");
   const border = of("border", "#343434");
+  const dim = of("dim", "#767676");
+  const cell = of("surface", "#1a1a1a");
+  // Text between `strong` and `label`, on a light theme or a dark one.
+  const body = mix(strong, cell, 0.8);
   return {
     bar,
     graph: of("background", "#212121"),
-    cell: "#1a1a1a",
-    gridDot: "#2b2b2b",
+    cell,
+    gridDot: border,
     hover: of("hover", "#2a2a2a"),
     border,
-    borderSoft: "#2a2a2a",
-    borderHover: "#6a6a6a",
-    popoverBorder: "#434343",
+    borderSoft: border,
+    borderHover: dim,
+    popoverBorder: border,
     strong,
     label,
-    body: "#a8a8a8",
-    off: "#767676",
-    nodeLabel: "#b4b4b4",
+    body,
+    off: dim,
+    nodeLabel: body,
     onSolid: bar,
     accent,
     tint: withOpacity(accent, 0.22),
     supersedes: "#c9504f",
     supersedesText: "#e07372",
-    other: "#b8b8b8",
+    other: body,
     who: { user: of("ansi3", "#e5b567"), agent: accent, tool: label },
     types: {
       ...COLORS.types,
@@ -47,8 +60,9 @@ export function colors() {
       Session: strong,
       Project: of("ansi6", "#7dd6cf"),
     },
-    palette: COLORS.palette,
-    age: COLORS.age,
+    palette: COLORS.palette.map((hex) => (hex === COLORS.types.Session ? strong : hex)),
+    // Oldest faintest, so the newest stands out against a light or dark cell.
+    age: [...[0.35, 0.55, 0.75].map((amount) => mix(accent, cell, amount)), accent, strong],
     none: COLORS.none,
   };
 }

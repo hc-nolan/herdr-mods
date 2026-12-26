@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { groupPulls, mergeable } from "./groups.js";
+import { groupPulls, inTab, mergeable } from "./groups.js";
 
 const pr = (id, rest = {}) => ({ id, author: "sam", ...rest });
 
@@ -33,4 +33,25 @@ test("merge is offered for open pulls you may merge", () => {
     [open, { ...open, canMerge: true }, { ...open, canMerge: false }, { ...open, workInProgress: true }, { status: "MERGED" }].map(mergeable),
     [true, true, false, false, false],
   );
+});
+
+test("open pulls quiet for over 30 days are in Stale instead of Open", () => {
+  const now = Date.parse("2026-12-31T00:00:00Z");
+  const pulls = [
+    pr(1, { lastActivity: { date: "2026-12-01T00:00:00Z" } }),
+    pr(2, { lastActivity: { date: "2026-11-30T23:59:59Z" } }),
+    pr(3, { submitDate: "2026-01-01T00:00:00Z" }),
+    pr(4, { submitDate: "2026-01-01T00:00:00Z", lastActivity: { date: "2026-12-30T00:00:00Z" } }),
+    pr(5),
+  ];
+  const ids = (status) => inTab(pulls, status, now).map((p) => p.id);
+  assert.deepEqual([ids("open"), ids("stale")], [[1, 4, 5], [2, 3]]);
+  assert.deepEqual(ids("merged"), [1, 2, 3, 4, 5]);
+});
+
+test("exactly 30 days, or an unreadable date, is not stale", () => {
+  const now = Date.parse("2026-12-31T00:00:00Z");
+  const pulls = [pr(1, { submitDate: "2026-12-01T00:00:00Z" }), pr(2, { lastActivity: { date: "garbage" } })];
+  assert.deepEqual(inTab(pulls, "stale", now), []);
+  assert.deepEqual(inTab(pulls, "open", now), pulls);
 });

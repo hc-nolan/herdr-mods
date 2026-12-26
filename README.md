@@ -6,7 +6,7 @@ Take only the ones you want: each mod works on its own.
 | Mod | What it does | Needs |
 | --- | --- | --- |
 | [tree-side](tree-side) | Sidebar with a file tree and your terminals in it | `git` |
-| [herdr-tabs](herdr-tabs) | Tab bar with side panel buttons | |
+| [herdr-tabs](herdr-tabs) | Tab bar and right sidebar with side panel buttons | |
 | [tmux-leader](tmux-leader) | tmux-style prefix key menu | a key binding |
 | [pulls](pulls) | Pull requests from OneDev, GitHub and Forgejo | one of `tod` config, `gh`, `tea` config |
 | [builds](builds) | Builds from OneDev, GitHub Actions and Forgejo Actions | one of `tod` config, `gh`, `tea` config |

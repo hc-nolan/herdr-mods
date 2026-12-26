@@ -51,6 +51,9 @@ a 14px icon and a label; the open one has the `selected` background.
   disappear.
 - "+" opens the shipped new menu, 250×512px.
 
+- With a `panel-rail` block, the panel buttons move there: 34px icon-only
+  buttons with 17px icons, 12px apart, in a 44px column at the right edge.
+
 ## Built from
 
 - A layout block `tabs` running `mods/herdr-tabs/`. Clone `main` and change that

@@ -32,6 +32,7 @@ will merge and into which branch; the second does it. The method is the one the
 repository (GitHub, Forgejo) or the pull (OneDev) is set to. GitHub and Forgejo
 refuse if the branch has moved since it was listed. Branches are not deleted by
 the mod. A `tea` token needs write access to merge.
+A failed merge shows why and reloads that forge's list before you retry.
 
 ## Install
 

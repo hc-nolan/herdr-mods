@@ -54,6 +54,9 @@ a 14px icon and a label; the open one has the `selected` background.
 - With a `panel-rail` block, the panel buttons move there: 34px icon-only
   buttons with 17px icons, 12px apart, in a 44px column at the right edge.
 
+- An open panel wider than the window less 240px for the terminal is resized to
+  fit (never below the panel's `min`).
+
 ## Built from
 
 - A layout block `tabs` running `mods/herdr-tabs/`. Clone `main` and change that

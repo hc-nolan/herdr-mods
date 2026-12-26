@@ -9,6 +9,8 @@ import { RAIL, extraPanels, panelList } from "./panels.js";
 // Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.
 const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim();
 const TAB_HEIGHT = 35;
+// What an open side panel always leaves the terminal.
+const MAIN_MIN = 240;
 
 // A tab Herdr named (unnamed, or after its program) follows its agent's live
 // title, as the agents list does; a name the person gave stays.
@@ -139,6 +141,19 @@ export default class Tabs extends View {
       resizeSidebar(railWidth());
       showSidebar();
     }
+  }
+
+  // A panel wider than the window allows is cut off on the right, with its
+  // divider out of reach: shrink it. The tab row is as wide as what is under it.
+  fitPanel(root, panel) {
+    const width = panel?.size?.px;
+    if (!panel || panel.hidden || !width || !this.rowWidth) return;
+    const beside = ["sheet-left-margin", "sheet-right-margin", RAIL]
+      .map(id => findNode(root, id))
+      .reduce((sum, node) => sum + (node && !node.hidden ? node.size?.px ?? 0 : 0), 0);
+    const room = Math.floor(this.rowWidth / settings().zoom - beside - MAIN_MIN);
+    const fit = Math.max(room, panel.min ?? 0);
+    if (width > fit) run("layout.resize", { id: "panel", px: fit });
   }
 
   // One tab per wheel notch. A touchpad or smooth-scrolling mouse sends many
@@ -359,6 +374,7 @@ export default class Tabs extends View {
       .child(globalThis.window.paint_path(rect, Background.linear_gradient(side === "left" ? 270 : 90, `${t.chrome}00`, t.chrome)).absolute().top(0).left(0).size_full());
     const panel = findNode(root, "panel"), body = findNode(root, "panel-body");
     this.syncPanel(space, panel, body, enabled, cx);
+    this.fitPanel(root, panel);
     const panelButton = (id, label, icon) => {
       const on = panel && !panel.hidden && body?.active === id;
       return h_flex().id(`panel-${id}`).h(28).px(9).gap(6).flex_none().items_center().rounded(7)

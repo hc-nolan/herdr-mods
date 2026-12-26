@@ -8,6 +8,9 @@ PRs and Builds buttons appear when the layout's `panel-body` has a `pulls` or
 `builds` block. A layout can add more panel buttons with the `panels` prop:
 `[{ "id", "label", "icon", "width" }]`.
 
+An open side panel is kept narrow enough to leave the terminal 240px, so it is
+not cut off in a narrow or portrait window.
+
 ## Right sidebar
 
 The buttons can sit in a column of icons at the window's right edge instead of

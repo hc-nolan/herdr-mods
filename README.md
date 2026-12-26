@@ -40,7 +40,10 @@ panels for files, changes, pull requests and builds. `just install dev-panels`
 installs it and the four mods it places; switch to it with `layout.switch`
 (Ctrl+Shift+L). The theme is [Afterglow](themes/afterglow/RECIPE.md).
 
-`just install all` installs everything.
+`just install all` installs everything public.
+
+[hyperfix-tasks](hyperfix-tasks) and `layouts/main-tasks.json` are the author's
+own: they need a private app, so don't install them.
 
 ## Development
 

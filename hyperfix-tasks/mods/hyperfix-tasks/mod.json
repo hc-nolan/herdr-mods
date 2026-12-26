@@ -1,0 +1,12 @@
+{
+  "place": "none",
+  "title": "Hyperfix Tasks",
+  "palette": [
+    {
+      "title": "Hyperfix: Tasks overview",
+      "command": "tab.new",
+      "args": { "name": "Tasks", "mod": "hyperfix-tasks" },
+      "words": "jira hyperfix tickets queue"
+    }
+  ]
+}

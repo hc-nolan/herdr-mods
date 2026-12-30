@@ -12,6 +12,9 @@ in. Derived from Herdr's `sheet-side`, with folder listing from its `files` mod.
   `U` (conflict).
 - Click a folder to open it, a file to edit it in a new tab, a tab to show it.
   A tab moves when you `cd`. The way to a terminal stays open until you close it.
+- A new terminal or file opened from the tree goes in its repo's space (a repo
+  and its worktrees are one), or a new space if it has none. A terminal that
+  `cd`s elsewhere stays in its space: Herdr mods can't move it.
 - Hover a folder for a new terminal there. Right-click it for that, its color,
   and closing its terminals. Hover a tab to close it.
 

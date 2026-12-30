@@ -11,6 +11,7 @@ import { spaces, machines, panes, run, openOverlay, exec, hc, shared, setShared,
 import { DEFAULT_ROOTS, dirname, folderKey, rootEntry, rootPath, tabsOf, treeRows } from "./folders.js";
 import { editorArgv, gitStatus, listFolders } from "./files.js";
 import { Marks } from "./marks.js";
+import { repoName, repoOf, spaceFor } from "./repos.js";
 
 const RAIL_CELL = 32;
 const INDENT = 14;
@@ -21,13 +22,6 @@ const AGAIN = 500;
 const SIDE_MIN = 48;
 const railCell = (el) => h_flex().flex_none().justify_center().child(el);
 const base = (path) => path.replace(/\/+$/, "").split("/").pop();
-// A repo's name from its git folder: the folder holding .git, a bare repo's own
-// name, or the folder holding a hidden bare repo (<project>/.bare).
-const repoName = (common) => {
-  if (common.endsWith("/.git")) return base(common.slice(0, -5));
-  const own = base(common);
-  return own === ".bare" ? base(common.slice(0, -own.length - 1)) : own.replace(/\.git$/, "");
-};
 // Changes made outside Herdr (an editor's save, a commit in another app): looked
 // for this often, in repos the list shows, while the window is in front.
 const FALLBACK = 60000;
@@ -451,13 +445,13 @@ export class SpaceList {
   // A new terminal in a folder: a tab in a space on its machine, the shown one if it can be.
   newTab(r) {
     if (this.again(r.id)) return;
-    newTabIn(r.machine, r.folder, r.spaces);
+    newTabIn(r.machine, r.folder);
     if (r.folded) { this.open[r.id] = true; this.save("tree.open", this.open); }
   }
 
   openFile(r) {
     if (this.again(r.id)) return;
-    newTabIn(r.machine, dirname(r.path), [], editorArgv(r.path, layoutOptions().tree_editor));
+    newTabIn(r.machine, dirname(r.path), editorArgv(r.path, layoutOptions().tree_editor));
   }
 
   again(id) {
@@ -514,7 +508,7 @@ export class SpaceList {
   folderMenu(r) {
     if (!r.folder) return;
     const home = this.homes[r.machine ?? ""];
-    this.menu({ menu: "folder", key: r.key, spaces: r.spaces, tabs: r.direct, entry: rootEntry(r.folder, home),
+    this.menu({ menu: "folder", key: r.key, tabs: r.direct, entry: rootEntry(r.folder, home),
       root: roots().some(e => rootPath(e, home) === r.folder) }, r.direct.length ? 230 : 199);
   }
 
@@ -699,9 +693,14 @@ export class SpaceList {
   }
 }
 
-export function newTabIn(machine, folder, near = [], argv) {
-  const on = spaces().filter(s => (s.machine ?? null) === machine);
-  const space = on.find(s => s.active) ?? on.find(s => near.includes(s.id)) ?? on[0];
+// A new tab for a folder, in its repo's space; a new space if it has none.
+export async function newTabIn(machine, folder, argv) {
+  const tabs = tabsOf(spaces(), panes()).filter(t => t.machine === machine);
+  const folders = [...new Set([folder, ...tabs.map(t => t.folder).filter(Boolean)])];
+  const repos = await Promise.all(folders.map(f => repoOf(exec, f, machine)));
+  const keys = new Map(folders.map((f, i) => [f, repos[i].key]));
+  // Read again: spaces may have changed while git answered.
+  const space = spaceFor(spaces(), tabsOf(spaces(), panes()), machine, repos[0], keys);
   const terminal = argv ? { folder, argv } : { folder };
   if (!space) { run("space.new", { machine: machine ?? "", ...terminal }); return; }
   if (!space.active) run("space.select", { id: space.id });

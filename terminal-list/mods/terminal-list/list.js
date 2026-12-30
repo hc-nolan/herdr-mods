@@ -2,7 +2,8 @@
 // tree-side's agents list with plain terminals in it too.
 import { div, image, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { agents, terminals, panes, focused, spaces, hc, run, shared, setAgentOrder, window, layoutOptions } from "herdr";
+import { agents, terminals, panes, focused, spaces, hc, run, shared, setAgentOrder, window, layoutOptions, exec } from "herdr";
+import { Places } from "./places.js";
 import { plainTerminals } from "./terminals.js";
 
 const rank = { blocked: 4, done: 3, working: 2, idle: 1 };
@@ -35,7 +36,7 @@ function labelsFor(list) {
     const telling = live && live !== (lead?.terminal ?? lead?.address) && live !== program && !path && !live.includes("@") && live.toLowerCase() !== lead?.program?.key;
     const label = tab ? ((tab.name === program || !tab.named || many) && telling ? live : tab.name) : a.title || a.program?.name || "";
     const detail = /^\d+$/.test(label) ? null : label;
-    const key = JSON.stringify([a.space_name, detail]);
+    const key = JSON.stringify([a.place, detail]);
     seen.set(key, (seen.get(key) ?? 0) + 1);
     labels.set(a.address, { label, detail, key });
   }
@@ -83,6 +84,8 @@ const saveHelperChoices = choices => localStorage.setItem("helpers.folded", JSON
 export class TerminalList {
   constructor(cx, persist) {
     this.persist = persist;
+    this.learned = false;
+    this.places = new Places(exec, () => { this.learned = true; });
     // Idle terminals are the point of this list, so they show until folded.
     this.idleOpen = localStorage.getItem("idle.open") !== "false";
     this.folded = new Set();
@@ -93,6 +96,7 @@ export class TerminalList {
     catch { this.changed = {}; }
     if (!this.changed || typeof this.changed !== "object" || Array.isArray(this.changed)) this.changed = {};
 
+    if (persist) cx.timer.every(300, cx => { if (this.learned) { this.learned = false; cx.notify(); } });
     if (persist) cx.timer.every(30000, cx => { if (window()?.visible) cx.notify(); });
   }
 
@@ -198,12 +202,12 @@ export class TerminalList {
     const machine = a.address.includes("/") ? a.address.split("/")[0] : null;
     const pic = appIcon(a.program, 15, t);
     const full = byPriority || a.pinned;
-    const title = full ? a.space_name || label : detail ?? (/^\d+$/.test(label) ? a.program?.name || label : label);
+    const title = full ? a.place || label : detail ?? (/^\d+$/.test(label) ? a.program?.name || label : label);
     const helperStatus = members.reduce((top, kid) => urgency(kid.status) > urgency(top) ? kid.status : top, null);
     return h_flex().id(`agent-${a.address}`).h(30).px(8).gap(7).rounded(7).flex_none().items_center()
       .when(a.focused, el => el.bg(t.selected))
       .hover(s => s.bg(t.hover)).cursor_pointer()
-      .tooltip([a.space_name, detail, machine].filter(Boolean).join(" · "))
+      .tooltip([a.place, detail, machine].filter(Boolean).join(" · "))
       .on_hover((over, cx) => {
         if (over) this.hovered = a.address;
         else if (this.hovered === a.address) this.hovered = null;
@@ -257,7 +261,11 @@ export class TerminalList {
     const all = terminals();
     if (this.persist) this.restorePins(all);
     const found = agents();
+    const cwds = new Map(panes().map(p => [p.pane, p.cwd]));
     const list = [...found, ...plainTerminals(all, panes(), spaces(), found)].map(agent => {
+      const cwd = cwds.get(agent.pane);
+      const on = agent.address.includes("/") ? agent.address.split("/")[0] : null;
+      agent = { ...agent, place: cwd ? this.places.name(on, cwd) : agent.space_name };
       const request = this.pendingPins.get(agent.address);
       if (!request?.visible) return agent;
       if (request.accepted && agent.pinned === request.pinned) {
@@ -302,7 +310,7 @@ export class TerminalList {
     // A fixed cell centered in the rail: the rail is wider where window buttons sit above it.
     if (rail) return ordered.map(({ agent: a }, i) => h_flex().flex_none().justify_center().child(h_flex().id(`agent-${a.address}`).w(36).h(26).px(1).gap(3)
       .rounded(6).flex_none().items_center().when(a.focused, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
-      .tooltip(`${a.space_name} · ${a.tab_name}`).on_click(() => run("pane.focus", { pane: a.pane }))
+      .tooltip(`${a.place} · ${a.tab_name}`).on_click(() => run("pane.focus", { pane: a.pane }))
       .child(h_flex().flex_1().min_w(0).justify_end().child(appIcon(a.program, 15, t) ?? div().text_color(a.focused ? t.foreground : t.muted).child(String(i + 1))))
       .child(mark(t, a.status, true))));
 

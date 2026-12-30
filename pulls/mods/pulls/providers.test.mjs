@@ -151,3 +151,45 @@ test("a refused merge carries the forge's reason", async () => {
   const io = fakeIo({ exec: async () => ({ code: 1, stderr: "gh: Pull Request is not mergeable (HTTP 405)\n" }) });
   await assert.rejects(github(io).merge({ path: "me/r", number: 1 }, "MERGE"), /not mergeable/);
 });
+
+test("onedev checks come from the newest run of each job on the build commit", async () => {
+  let builds = [];
+  const io = fakeIo({
+    files: { "/h/.config/tod/config": "server-url=https://o.example\naccess-token=t\n" },
+    routes: (url) => {
+      if (url.pathname === "/~api/builds") {
+        assert.equal(url.searchParams.get("query"), '"Pull Request" is "a/b#7"');
+        return builds;
+      }
+      return {
+        "/~api/pulls": [{ id: 1, number: 7, targetProjectId: 3, buildCommitHash: "new" }],
+        "/~api/projects": [{ id: 3, path: "a/b" }],
+        "/~api/users": [],
+      }[url.pathname];
+    },
+  });
+  const run = (number, status, commitHash = "new", jobName = "ci") => ({ number, status, commitHash, jobName });
+  const checks = async (...list) => ((builds = list), (await onedev(io).list("open", 10)).pulls[0].checks);
+  assert.equal(await checks(), null);
+  assert.equal(await checks(run(1, "FAILED", "old")), null);
+  assert.equal(await checks(run(1, "FAILED"), run(2, "SUCCESSFUL")), "passed");
+  assert.equal(await checks(run(1, "SUCCESSFUL"), run(2, "RUNNING", "new", "e2e")), "pending");
+  assert.equal(await checks(run(1, "RUNNING"), run(2, "TIMED_OUT", "new", "e2e")), "failed");
+});
+
+test("forgejo asks for the head commit's status on open pulls", async () => {
+  let combined = { state: "failure", total_count: 1 };
+  const issue = { id: 1, number: 1, updated_at: "2026-12-01", repository: { full_name: "me/r" }, pull_request: {} };
+  const io = fakeIo({
+    files: { "/h/.config/tea/config.yml": TEA },
+    routes: (url) => {
+      if (url.pathname === "/api/v1/repos/issues/search") return [issue];
+      if (url.pathname === "/api/v1/repos/me/r/commits/abc/status") return combined;
+      return { head: { sha: "abc" }, base: {} };
+    },
+  });
+  const provider = forgejo(io);
+  assert.equal((await provider.list("open", 10)).pulls[0].checks, "failed");
+  combined = { state: "", total_count: 0 };
+  assert.equal((await provider.list("open", 10)).pulls[0].checks, null);
+});

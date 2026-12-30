@@ -53,6 +53,7 @@ fragment pr on PullRequest{
   id number title url state isDraft updatedAt headRefName baseRefName
   headRefOid author{login} repository{nameWithOwner viewerPermission viewerDefaultMergeMethod} headRepository{nameWithOwner}
   autoMergeRequest{enabledAt} comments{totalCount}
+  commits(last:1){nodes{commit{statusCheckRollup{state}}}}
 }`;
 
 /** `gh` arguments that list pulls in your repositories, or that involve you. */
@@ -63,6 +64,8 @@ export function pullsArgs(status, limit) {
   }
   return args;
 }
+
+const CHECKS = { SUCCESS: "passed", FAILURE: "failed", ERROR: "failed", PENDING: "pending", EXPECTED: "pending" };
 
 function toPull(node) {
   const path = node.repository?.nameWithOwner ?? "unknown";
@@ -86,6 +89,7 @@ function toPull(node) {
     autoMerge: { enabled: !!node.autoMergeRequest },
     commentCount: node.comments?.totalCount ?? 0,
     lastActivity: { date: node.updatedAt },
+    checks: CHECKS[node.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state] ?? null,
   };
 }
 

@@ -18,6 +18,8 @@ All text is Geist Mono, which ships with Herdr. Top to bottom:
 - A row a pull: forge icon, title and age; below it the project's last name and
   `#n`, the branch and the author. The target branch shows only when it isn't
   `main` or `master`.
+- An open pull with checks has a badge beside its age: a spinner while any run,
+  a cross if one failed, a dot if they passed. No checks, no badge.
 - "N open pulls · updated HH:MM" and a refresh button.
 
 From 700px wide, rows also show the comment count.
@@ -56,11 +58,14 @@ From 700px wide, rows also show the comment count.
   `status` (`open`, `merged`, `discarded` or `stale`), `project`.
 - OneDev: GET with a Bearer token to `<server>/~api/pulls` (`query` of `open`,
   `merged` or `discarded`), `/projects` and `/users`.
+  Checks: `/builds` for each open pull, counting those on its build commit.
 - GitHub: one `gh api graphql` call through `herdr.exec`, searching your own,
-  involved and review-requested pull requests, 100 each.
+  involved and review-requested pull requests, 100 each, with each last commit's
+  check rollup.
 - Forgejo: `/api/v1/repos/issues/search` for your own repositories and pulls you
   opened, are assigned, are mentioned in or are asked to review, up to 5 pages of 50 (or the server's lower cap) each, then
-  `/repos/{owner}/{repo}/pulls/{n}` for branch names.
+  `/repos/{owner}/{repo}/pulls/{n}` for branch names and
+  `/repos/{owner}/{repo}/commits/{sha}/status` for each open pull's checks.
 - As a side panel: the `herdr-tabs` mod and this block in `panel-body`:
 
   ```json

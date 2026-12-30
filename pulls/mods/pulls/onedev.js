@@ -1,6 +1,18 @@
 // OneDev pull requests, with the access token the `tod` CLI uses.
 
-import { getJson, postJson, todLogin, trimSlash } from "./forge.js";
+import { getJson, mapLimit, postJson, todLogin, trimSlash } from "./forge.js";
+
+/** How the jobs run on `commit` went, going by the newest run of each. */
+function checkState(builds, commit) {
+  const newest = new Map();
+  for (const b of builds) {
+    if (b.commitHash === commit && !(newest.get(b.jobName)?.number > b.number)) newest.set(b.jobName, b);
+  }
+  const states = [...newest.values()].map((b) => b.status);
+  if (states.some((s) => s === "FAILED" || s === "TIMED_OUT")) return "failed";
+  if (states.some((s) => s === "RUNNING" || s === "WAITING" || s === "PENDING")) return "pending";
+  return states.includes("SUCCESSFUL") ? "passed" : null;
+}
 
 export function onedev(io, options = {}) {
   let auth = null;
@@ -83,7 +95,15 @@ export function onedev(io, options = {}) {
         author: userName(pr.submitterId),
         url: pageUrl(web, pr.targetProjectId, pr.number),
       }));
-      return { pulls, capped: pulls.length >= limit, error: null };
+      // Builds run on the merge commit, which OneDev names on the pull.
+      const asked = await mapLimit(status === "open" ? pulls : [], 6, async (pr) => {
+        const repo = projects.get(pr.targetProjectId)?.path;
+        if (!repo || !pr.buildCommitHash) return;
+        const builds = await get("/builds", [["query", `"Pull Request" is "${repo}#${pr.number}"`], ["offset", 0], ["count", 100]]);
+        pr.checks = checkState(builds, pr.buildCommitHash);
+      });
+      const broken = asked.find((a) => a.status === "rejected");
+      return { pulls, capped: pulls.length >= limit, error: broken ? String(broken.reason?.message || broken.reason) : null };
     },
   };
 }

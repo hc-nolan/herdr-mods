@@ -48,3 +48,9 @@ test("a pull whose state moved on since GitHub indexed it is left out", () => {
   const r = parsePulls(ok({ own: search(node("a"), node("b", { state: "MERGED" })) }), "open", 5);
   assert.deepEqual(r.pulls.map((p) => p.id), ["gh-a"]);
 });
+
+test("the last commit's check rollup is the badge", () => {
+  const rolled = (id, state) => node(id, { commits: { nodes: [{ commit: { statusCheckRollup: state && { state } } }] } });
+  const r = parsePulls(ok({ own: search(rolled("a", "FAILURE"), rolled("b", null)) }), "open", 5);
+  assert.deepEqual(r.pulls.map((p) => p.checks), ["failed", null]);
+});

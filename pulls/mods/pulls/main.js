@@ -596,6 +596,14 @@ export default class Pulls extends View {
       .child(div().text_color(t.dim).child(String(count)));
   }
 
+  checksView(t, pr) {
+    const slot = h_flex().id(`od-checks-${pr.id}`).size(12).flex_none().items_center().justify_center();
+    const badge = slot.tooltip(`Checks ${pr.checks}`).accessibility_label(`Checks ${pr.checks}`);
+    if (pr.checks === "pending") return badge.child(svg("mods/workspace-chrome/spinner.svg").size(12).text_color(t.working).spin(900));
+    if (pr.checks === "failed") return badge.child(this.icon(t, "mods/workspace-chrome/x.svg", 12, t.blocked));
+    return badge.child(div().size(7).rounded_full().bg(t.done));
+  }
+
   rowView(t, pr) {
     const comments = pr.commentCount ?? 0;
     const branch = this.branchText(pr);
@@ -623,6 +631,7 @@ export default class Pulls extends View {
               .tooltip(`${pr.title}\nOpen in ${this.sourceLabel(pr.source)}`)
               .on_click((_e, cx) => this.openPr(pr, cx))
               .child(div().flex_1().min_w(0).truncate().text_size(12.5).child(pr.title))
+              .when(pr.status === "OPEN" && !!pr.checks, (el) => el.child(this.checksView(t, pr)))
               .child(
                 div()
                   .id(`od-age-${pr.id}`)

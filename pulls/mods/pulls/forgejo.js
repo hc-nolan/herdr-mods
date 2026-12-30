@@ -4,6 +4,7 @@ import { getJson, mapLimit, postJson, teaLogin } from "./forge.js";
 
 const STATE = { open: "open", merged: "closed", discarded: "closed" };
 const STATUS = { open: "OPEN", merged: "MERGED", discarded: "DISCARDED" };
+const CHECKS = { success: "passed", warning: "passed", failure: "failed", error: "failed", pending: "pending" };
 // What is asked for; a server may cap pages lower.
 const PAGE = 50;
 // "closed" mixes merged and discarded, so finding enough of one can take a few pages.
@@ -115,7 +116,17 @@ export function forgejo(io, options = {}) {
         });
       });
 
-      const broken = failed ?? details.find((d) => d.status === "rejected");
+      // Statuses change without the pull changing, so they are asked for every time.
+      const checks = new Map();
+      const asked = await mapLimit(status === "open" ? shown : [], 6, async (issue) => {
+        const repo = issue.repository.full_name;
+        const head = branches.get(`${repo}#${issue.number}`)?.head;
+        if (!head) return;
+        const combined = await get(`/repos/${repo}/commits/${head}/status`);
+        if (combined.total_count) checks.set(issue.id, CHECKS[combined.state]);
+      });
+
+      const broken = failed ?? [...details, ...asked].find((d) => d.status === "rejected");
       const pulls = shown.map((issue) => {
         const path = issue.repository.full_name;
         const b = branches.get(`${path}#${issue.number}`);
@@ -137,6 +148,7 @@ export function forgejo(io, options = {}) {
           autoMerge: { enabled: false },
           commentCount: issue.comments ?? 0,
           lastActivity: { date: issue.updated_at },
+          checks: checks.get(issue.id) ?? null,
         };
       });
       return {

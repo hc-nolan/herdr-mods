@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { groupBuilds } from "./groups.js";
+import { groupBuilds, pushRows } from "./groups.js";
 
 let n = 0;
 const build = (jobName, status, commitHash, minute, rest = {}) => ({
@@ -57,4 +57,13 @@ test("a rerun on the same commit replaces the failure, and builds without a comm
     build("nightly", "SUCCESSFUL", "", 0),
   ]);
   assert.deepEqual(summary(groups), [["Passed", ["test+test", "nightly", "nightly"]]]);
+});
+
+test("push rows are in time order, however each push went", () => {
+  const rows = pushRows([
+    build("test", "FAILED", "c1", 1),
+    build("test", "SUCCESSFUL", "c3", 3),
+    build("test", "RUNNING", "c2", 2),
+  ]);
+  assert.deepEqual(rows.map((p) => p.builds[0].commitHash), ["c3", "c2", "c1"]);
 });

@@ -14,7 +14,7 @@ import { theme, checking, exec, home, readTextFile, window, props, settings } fr
 import { onedev } from "./onedev.js";
 import { github } from "./github.js";
 import { forgejo } from "./forgejo.js";
-import { groupBuilds, isActive, isFailed } from "./groups.js";
+import { groupBuilds, isActive, isFailed, pushRows } from "./groups.js";
 
 const LIMIT = 100;
 // Ships with Herdr, so it is there whatever font the terminals use.
@@ -692,6 +692,8 @@ export default class Builds extends View {
       else empty = `No ${filterLabel(this.status).toLowerCase()} builds.`;
       return banners.child(div().px(8).py(16).text_size(12).text_color(t.muted).child(empty));
     }
+
+    if (this.status === "all") return banners.children(pushRows(this.builds).map((push) => this.pushView(t, push)));
 
     const colors = { failed: t.blocked, running: t.working, passed: t.done };
     return banners.children(

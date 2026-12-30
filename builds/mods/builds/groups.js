@@ -41,22 +41,25 @@ function groupOf(push, newest) {
   return "other";
 }
 
-/** `shown` as pushes under headings, newest first; `all` says which failures have been run again. */
-export function groupBuilds(shown, all = shown) {
+/** `builds` as pushes, newest first. */
+export function pushRows(builds) {
   const pushes = new Map();
-  for (const b of shown) {
+  for (const b of builds) {
     const key = pushKey(b);
     if (!pushes.has(key)) pushes.set(key, { key, builds: [] });
     pushes.get(key).builds.push(b);
   }
-  const newest = newestJobs(all);
   const rows = [...pushes.values()];
-  for (const push of rows) {
-    push.builds.sort((a, b) => time(a) - time(b) || a.number - b.number);
-    push.group = groupOf(push, newest);
-  }
+  for (const push of rows) push.builds.sort((a, b) => time(a) - time(b) || a.number - b.number);
   const last = (push) => time(push.builds.at(-1));
-  rows.sort((a, b) => last(b) - last(a));
+  return rows.sort((a, b) => last(b) - last(a));
+}
+
+/** `shown` as pushes under headings, newest first; `all` says which failures have been run again. */
+export function groupBuilds(shown, all = shown) {
+  const newest = newestJobs(all);
+  const rows = pushRows(shown);
+  for (const push of rows) push.group = groupOf(push, newest);
   return GROUPS.map(([key, label]) => ({ key, label, pushes: rows.filter((push) => push.group === key) }))
     .filter((group) => group.pushes.length);
 }

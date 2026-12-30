@@ -13,7 +13,8 @@ All text is Geist Mono, which ships with Herdr. Top to bottom:
 - Tabs: All, Running, Failed, Passed, Cancelled, the current one underlined in
   `accent`. At the right, a search button and a filter button.
 - With search on, a 30px field under the tabs.
-- Pushes under headings with a count, like the Agents list: Failed (`blocked`),
+- All is the pushes newest first, without headings. The other tabs put them
+  under headings with a count, like the Agents list: Failed (`blocked`),
   Running (`working`), Passed (`done`), Cancelled, Other, Earlier failures. Empty
   headings are left out.
 - A row a push: forge icon, the project's last name, the ref (branch, "tag x" or

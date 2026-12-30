@@ -6,8 +6,9 @@ working or idle. Derived from Herdr's `sheet-side`, by way of
 
 - A shell at its prompt is idle. A shell running a command, or any other
   program, is working. A status the program reports itself wins.
-- Terminals are named by space, then by the pane's name, the tab's name if you
-  gave it one, or what runs in them (`api · make`).
+- Terminals are named by the repo their folder is in now (else the folder), then
+  by the pane's name, the tab's name if you gave it one, or what runs in them
+  (`api · make`). "Grouped by space" still groups by Herdr's spaces.
 - Terminals without a pane (background workers) stay hidden.
 - A shell started inside another shell (`ssh`, `sudo -s`, `bash`) reads as
   working, because it is the outer shell's foreground command.

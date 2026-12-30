@@ -93,10 +93,14 @@ export class SidebarMenu {
   }
 
   folderItems() {
-    const { key, spaces: near, tabs, root, entry } = this.options;
+    const { key, tabs, root, entry } = this.options;
     const [machine, folder] = JSON.parse(key);
     return [
-      { label: "New terminal here", icon: "plus", action: () => { closeOverlay(props().overlay); newTabIn(machine, folder, near); } },
+      { label: "New terminal here", icon: "plus", action: () => {
+        // Closed once it is done: the popup's code may not outlive it.
+        const { overlay } = props();
+        newTabIn(machine, folder).finally(() => closeOverlay(overlay));
+      } },
       { label: root ? "Remove root" : "Add as root", icon: root ? "pin-off" : "pin", action: () => {
         // A root kept in another form ("/home/u" for "~") goes too.
         const rest = roots().filter(r => r !== entry && r !== folder);

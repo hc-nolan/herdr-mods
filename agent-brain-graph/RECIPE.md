@@ -46,7 +46,8 @@ Colours follow the Herdr theme where it has one.
 - Props: `api` (default `http://127.0.0.1:4319`), `project`, `focus`
   (`knowledge` or `all`), `limit`.
 - It reads `/health`, `/v1/projects`, `/v1/graph` and `/v1/node`.
-- "open session" runs `agent-brain` through `terminal.open`.
+- "open session" runs `agent-brain` through `terminal.open`, with
+  `AGENT_BRAIN_URL` set to `api`.
 
 ## Watch out
 

@@ -722,9 +722,10 @@ export default class AgentBrainGraph extends View {
   }
 
   openSession(session, seq) {
-    const script = 'agent-brain read "$1" "$2" "$3" | less';
+    // The CLI reads from the same server as the graph, not the one it would find itself.
+    const script = 'AGENT_BRAIN_URL="$4" agent-brain read "$1" "$2" "$3" | less';
     run("terminal.open", {
-      argv: ["sh", "-c", script, "sh", session, String(Math.max(0, seq - 20)), String(seq + 20)],
+      argv: ["sh", "-c", script, "sh", session, String(Math.max(0, seq - 20)), String(seq + 20), this.apiBase],
       place: "tab",
     });
   }

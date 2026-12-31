@@ -25,7 +25,8 @@ nodes where they are; it does not move them.
 
 Click a node to open the inspector: its text, the events it came from and its
 links. "open session" reads that part of the session in a terminal, with the
-`agent-brain` CLI. Click an empty part of a cell to zoom to it.
+`agent-brain` CLI, from the same `api` server as the graph. Click an empty part
+of a cell to zoom to it.
 
 A view is a named copy of the panel's settings and the chosen project: type a
 name and save, click it to switch. Saving under the same name replaces it. Age

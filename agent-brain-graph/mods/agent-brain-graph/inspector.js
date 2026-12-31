@@ -2,9 +2,14 @@
 
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
+import { withOpacity } from "./display.js";
 import { control, overlay } from "./theme.js";
 
-const SHOWN = 3;
+/** Its width in a tab. In the sidebar it is a sheet along the bottom. */
+export const INSPECTOR = 340;
+// Links shown of each type at first, then how many more a click adds.
+const FEW = 4;
+const MORE = 100;
 
 const who = (event) => (event.kind === "tool" ? "tool" : event.role === "user" || event.kind === "user" ? "user" : "agent");
 
@@ -17,62 +22,56 @@ export function sourceOf(node, provenance) {
   };
 }
 
-function linkGroups(view, node) {
-  const groups = new Map();
+// Every link once, superseded memories first. Two links that read the same are
+// one row.
+function linkRows(view, node) {
+  const rows = new Map();
   for (const edge of view.shown.edgesOf.get(node.id) || []) {
     const out = edge.source === node.id;
     const other = view.nodeById.get(out ? edge.target : edge.source);
     if (!other) continue;
-    const list = groups.get(edge.type) || groups.set(edge.type, []).get(edge.type);
-    list.push({ other, out });
+    const { type } = edge;
+    const kind = type === "SUPERSEDES" ? (out ? "replaces" : "replaced by") : type.toLowerCase().replace(/_/g, " ");
+    const key = `${kind}\u0001${other.text}`;
+    if (!rows.has(key)) rows.set(key, { other, type, kind });
   }
-  return [...groups].sort(([a], [b]) => (b === "SUPERSEDES") - (a === "SUPERSEDES") || (a < b ? -1 : 1));
+  const order = (row) => (row.type === "SUPERSEDES" ? "" : row.kind);
+  return [...rows.values()].sort((a, b) => (order(a) < order(b) ? -1 : order(a) > order(b) ? 1 : 0));
 }
 
 function links(view, c, node) {
-  return linkGroups(view, node).map(([type, list]) => {
-    const name = type.toLowerCase().replace(/_/g, " ");
-    const supersedes = type === "SUPERSEDES";
-    const open = view.expanded.has(type);
-    const rows = (open ? list : list.slice(0, SHOWN)).map(({ other, out }, i) =>
-      control(c, `ab-link-${type}-${i}`, other.text, (_e, cx) => view.selectNode(other, cx))
-        .w_full().h(23).px(10).gap(8).hover((style) => style.bg(c.hover))
-        .child(div().flex_none().size(6).bg(c.types[other.label] || c.none))
-        .child(
-          div().flex_1().min_w(0).truncate().text_color(c.body)
-            .child(`${supersedes ? (out ? "replaces " : "replaced by ") : ""}${other.text}`),
-        ),
-    );
-    return v_flex()
-      .flex_none()
-      .pt(6)
-      .child(
-        h_flex().px(10).h(20).gap(8).items_center()
-          .child(div().text_color(supersedes ? c.supersedesText : c.strong).child(name))
-          .child(div().text_color(c.label).child(String(list.length))),
-      )
-      .children(rows)
-      .when(!open && list.length > SHOWN, (el) =>
-        el.child(
-          control(c, `ab-more-${type}`, `Show all ${name} links`, (_e, cx) => {
-            view.expanded.add(type);
-            cx.notify();
-          })
-            .w_full().h(23).pl(24).text_color(c.label).hover((style) => style.bg(c.hover))
-            .child(`${list.length - SHOWN} more`),
-        ),
-      );
+  const all = linkRows(view, node);
+  const seen = new Map();
+  const few = all.filter(({ type }) => {
+    seen.set(type, (seen.get(type) || 0) + 1);
+    return seen.get(type) <= FEW;
   });
+  const shown = view.linksShown ? all.slice(0, view.linksShown) : few;
+  const rows = shown.map(({ other, type, kind }, i) =>
+    control(c, `ab-link-${i}`, `${kind} ${other.text}`, (_e, cx) => view.selectNode(other, cx))
+      .w_full().h(24).px(12).gap(9).hover((style) => style.bg(c.hover))
+      .child(div().flex_none().size(6).bg(c.types[other.label] || c.none))
+      .child(div().flex_1().min_w(0).truncate().text_color(c.body).child(other.text.replace(/\s+/g, " ")))
+      .child(div().flex_none().text_color(type === "SUPERSEDES" ? c.supersedesText : c.label).child(kind)),
+  );
+  if (shown.length < all.length) {
+    rows.push(
+      control(c, "ab-more-links", "Show more links", (_e, cx) => {
+        view.linksShown = shown.length + MORE;
+        cx.notify();
+      })
+        .w_full().h(24).pl(27).hover((style) => style.bg(c.hover)).child(`${all.length - shown.length} more`),
+    );
+  }
+  return rows;
 }
 
 function section(c, title, items) {
   return v_flex()
     .flex_none()
-    .px(10)
-    .py(8)
+    .px(12)
+    .pb(10)
     .gap(4)
-    .border_t(1)
-    .border_color(c.border)
     .child(div().text_color(c.strong).child(title))
     .children(items.map((text) => div().text_color(c.body).child(text)));
 }
@@ -87,11 +86,6 @@ export function renderInspector(view, c, stacked) {
   const caveats = Array.isArray(view.provenance?.caveats) ? view.provenance.caveats : [];
   const { session, seq } = sourceOf(node, view.provenance);
   const project = view.projectName(view.stats.info.get(node.id)?.home);
-  const stat = (name, value) =>
-    h_flex().flex_1().h_full().px(10).gap(6).items_center()
-      .child(div().text_color(c.label).child(name))
-      .child(div().font_bold().text_color(c.strong).child(String(value)));
-
   const header = h_flex()
     .flex_none()
     .h(32)
@@ -99,71 +93,67 @@ export function renderInspector(view, c, stacked) {
     .border_b(1)
     .border_color(c.border)
     .child(h_flex().flex_none().h_full().px(12).items_center().bg(color).font_bold().text_color(c.onSolid).child(label.toLowerCase()))
-    .child(div().flex_1().min_w(0).px(10).truncate().text_color(c.label).child(project))
-    .when(!!(info.closed ?? node.closed), (el) => el.child(div().flex_none().px(8).text_color(c.supersedesText).child("superseded")))
+    .child(div().flex_1().min_w(0).px(12).truncate().text_color(c.label).child(project))
+    .when(!!(info.closed ?? node.closed), (el) => el.child(div().flex_none().text_color(c.supersedesText).child("superseded")))
     .child(
-      control(c, "ab-detail-close", "Clear selection", (_e, cx) => {
+      control(c, "ab-detail-close", "Close", (_e, cx) => {
         view.clearSelection();
         cx.notify();
       })
-        .h_full().px(12).border_l(1).border_color(c.border).text_color(c.label)
+        .h_full().px(12).text_color(c.label)
         .hover((style) => style.bg(c.hover)).child("✕"),
     );
 
+  const quiet = (text) => div().px(12).py(3).child(text);
   const citation = v_flex()
     .flex_none()
-    .py(8)
-    .border_t(1)
-    .border_color(c.border)
-    .child(div().px(10).pb(4).text_color(c.strong).child("citation"))
-    .when(view.detailLoading, (el) => el.child(div().px(10).text_color(c.label).child("…")))
-    .when(!!view.detailError, (el) => el.child(div().px(10).text_color(c.label).child(`could not load: ${view.detailError}`)))
-    .when(!!view.provenance && events.length === 0, (el) => el.child(div().px(10).text_color(c.label).child("no data")))
+    .pb(8)
+    .when(view.detailLoading, (el) => el.child(quiet("…")))
+    .when(!!view.detailError, (el) => el.child(quiet(`could not load: ${view.detailError}`)))
+    .when(!!view.provenance && events.length === 0, (el) => el.child(quiet("no source events")))
     .children(
-      events.map((event) =>
-        h_flex()
+      events.map((event) => {
+        const source = event.seq === seq;
+        return h_flex()
           .flex_none()
           .w_full()
-          .px(10)
-          .py(2)
-          .gap(8)
+          .px(12)
+          .py(3)
+          .gap(10)
           .items_start()
-          .when(event.seq === seq, (el) => el.bg(`${color}2e`))
-          .child(div().flex_none().w(28).text_right().text_color(c.label).child(String(event.seq)))
+          .when(source, (el) => el.bg(withOpacity(color, 0.18)))
           .child(div().flex_none().w(34).text_color(c.who[who(event)]).child(who(event)))
-          .child(div().flex_1().min_w(0).text_color(c.body).child(String(event.text || "").slice(0, 400))),
-      ),
+          .child(div().flex_1().min_w(0).text_color(source ? c.strong : c.body).child(String(event.text || "").slice(0, 400)));
+      }),
     )
     .when(!!session && seq !== null && events.length > 0, (el) =>
       el.child(
         control(c, "ab-open-session", `Open session at ${seq}`, () => view.openSession(session, seq))
-          .pl(50).pt(6).text_color(c.accent).child(`open session at ${seq}`),
+          .h(28).pl(55).text_color(c.accent).hover((style) => style.bg(c.hover)).child(`open session at ${seq}`),
       ),
     );
 
   const body = v_flex()
     .w_full()
     .child(
-      div().flex_none().px(10).pt(14).pb(16).text_size(13).line_height("20px").text_color(c.strong)
+      div().flex_none().px(12).pt(14).pb(12).text_size(13).line_height("20px").text_color(c.strong)
         .child(info.text || node.text || node.id),
-    )
-    .child(
-      h_flex().flex_none().h(32).w_full().border_t(1).border_color(c.border)
-        .child(stat("edges", view.shown.degree.get(node.id) || 0))
-        .child(
-          stat("events", events.length ? `${events[0].seq}–${events[events.length - 1].seq}` : "…")
-            .border_l(1).border_color(c.border),
-        ),
     )
     .when(steps.length > 0, (el) => el.child(section(c, "steps", steps.map((step, i) => `${i + 1}. ${step}`))))
     .when(caveats.length > 0, (el) => el.child(section(c, "caveats", caveats.map((caveat) => `• ${caveat}`))))
     .child(citation)
-    .child(v_flex().flex_none().pb(10).border_t(1).border_color(c.border).children(links(view, c, node)));
+    .child(v_flex().flex_none().pt(6).pb(10).border_t(1).border_color(c.border).children(links(view, c, node)));
 
-  const panel = v_flex().id("ab-detail").flex_none().bg(c.bar).border_color(c.border);
-  // Over the graph, above the footer, so opening it moves no node.
-  overlay(panel).absolute().right(0).bottom(27);
-  if (stacked) panel.left(0).h(230).border_t(1);
-  else panel.top(0).w(340).border_l(1);
-  return panel.child(header).child(v_flex().id("ab-detail-scroll").flex_1().min_h(0).overflow_y_scrollbar().child(body));
+  // Over the graph, so opening it moves no node.
+  const panel = overlay(v_flex().id("ab-detail").absolute().right(0).bottom(0).bg(c.bar).border_color(c.border));
+  const scroll = v_flex().id("ab-detail-scroll").w_full().overflow_y_scroll().child(body);
+  if (stacked) {
+    // As tall as its text, up to half of the graph.
+    panel.left(0).border_t(1).on_size_change((size, cx) => view.setSheet(size.height, cx));
+    scroll.max_h(Math.max(0, view.canvas.height / 2 - 33));
+  } else {
+    panel.top(0).w(INSPECTOR).border_l(1);
+    scroll.flex_1().min_h(0);
+  }
+  return panel.child(header).child(scroll);
 }

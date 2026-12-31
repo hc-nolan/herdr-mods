@@ -7,3 +7,5 @@ the layout to run: add this to the root's `children`.
 ```json
 { "id": "unlock-peek", "type": "block", "size": { "px": 0 }, "content": { "mod": "unlock-peek" } }
 ```
+
+![unlock-peek](preview.png)

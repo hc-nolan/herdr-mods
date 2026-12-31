@@ -20,7 +20,7 @@ in. Derived from Herdr's `sheet-side`, with folder listing from its `files` mod.
 
 The layout options `tree_hidden` (dot files, hidden by default) and
 `tree_editor` (`$VISUAL` or `$EDITOR` on the file's machine by default) are
-declared in [dev-panels](../layouts/dev-panels.json); copy them into your own
+declared in [dev-panels](../dev-panels/layouts/dev-panels.json); copy them into your own
 layout to change them.
 
 Herdr's spaces still exist underneath, and the top tab bar still shows only the

@@ -1,9 +1,10 @@
 // Hyperfix tasks overview for Herdr.
 //
 // Reads the tasks module's REST API with the same API key the Hyperfix MCP server
-// uses (~/.config/hyperfix/mcp-token). Defaults to the deployed instance; pass
-// props { api: "http://localhost:8000/api/tasks", web: "http://localhost:3000" }
-// to a tab.new command to point it at a local stack.
+// uses (~/.config/hyperfix/mcp-token). The instance's address comes from
+// ~/.config/hyperfix/url; pass props
+// { api: "http://localhost:8000/api/tasks", web: "http://localhost:3000" }
+// to a tab.new command to point it at a local stack instead.
 //
 // The filter bar mirrors the web UI: pills with Is / Is not, or the same filter as
 // query text. query.js translates between the two.
@@ -13,9 +14,6 @@ import { v_flex, h_flex, InputState, Input, Popover } from "gpui-base";
 import { theme, checking, home, readTextFile, window, props, settings, focused } from "herdr";
 import * as Q from "./query.js";
 import { loadView, saveView } from "./view-state.js";
-
-const DEFAULT_API = "https://hyperfix.hnolan.ca/api/tasks";
-const DEFAULT_WEB = "https://hyperfix.hnolan.ca";
 
 const SORTS = [
   ["queue", "Queue"],
@@ -109,8 +107,9 @@ function dueLabel(ticket) {
 export default class HyperfixTasks extends View {
   init(_props, cx) {
     const p = props() || {};
-    this.apiBase = String(p.api || DEFAULT_API).replace(/\/+$/, "");
-    this.webBase = String(p.web || DEFAULT_WEB).replace(/\/+$/, "");
+    this.apiBase = p.api ? String(p.api).replace(/\/+$/, "") : null;
+    this.webBase = p.web ? String(p.web).replace(/\/+$/, "") : null;
+    this.urlPath = `${home()}/.config/hyperfix/url`;
     this.tokenPath = String(p.tokenPath || `${home()}/.config/hyperfix/mcp-token`);
     this.bare = !!p.bare;
     this.token = null;
@@ -251,7 +250,26 @@ export default class HyperfixTasks extends View {
     return this.token;
   }
 
+  /** Fill in whichever address the props left out from the config file. */
+  async readUrl() {
+    if (this.apiBase && this.webBase) return;
+    let text = "";
+    try {
+      text = await readTextFile(this.urlPath);
+    } catch {
+      // No file: said below.
+    }
+    const url = String(text ?? "").trim().replace(/\/+$/, "");
+    if (url) {
+      this.apiBase ??= `${url}/api/tasks`;
+      this.webBase ??= url;
+    } else if (!this.apiBase) {
+      throw new Error(`No Hyperfix URL at ${this.urlPath}`);
+    }
+  }
+
   async api(path, options = {}) {
+    await this.readUrl();
     const token = await this.readToken();
     const headers = {
       Authorization: token,
@@ -496,11 +514,18 @@ export default class HyperfixTasks extends View {
     }
   }
 
+  noWebUrl(cx) {
+    this.actionError = `No web address: write it to ${this.urlPath} or pass the web prop`;
+    cx.notify();
+  }
+
   openTicket(ticket, cx) {
+    if (!this.webBase) return this.noWebUrl(cx);
     cx.open_url(`${this.webBase}/tasks/tickets/${encodeURIComponent(ticket.key)}`);
   }
 
   openNewTicket(cx) {
+    if (!this.webBase) return this.noWebUrl(cx);
     cx.open_url(`${this.webBase}/tasks?new=1`);
   }
 

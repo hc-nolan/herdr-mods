@@ -31,8 +31,8 @@ The window has no title bar. Corners of the main sheet are 11px.
   and helpers.
 
 What each mod does, runs and reaches is in its own recipe:
-[tree-side](../tree-side/RECIPE.md), [herdr-tabs](../herdr-tabs/RECIPE.md),
-[pulls](../pulls/RECIPE.md), [builds](../builds/RECIPE.md).
+[tree-side](https://github.com/hc-nolan/herdr-mods/blob/main/tree-side/RECIPE.md), [herdr-tabs](https://github.com/hc-nolan/herdr-mods/blob/main/herdr-tabs/RECIPE.md),
+[pulls](https://github.com/hc-nolan/herdr-mods/blob/main/pulls/RECIPE.md), [builds](https://github.com/hc-nolan/herdr-mods/blob/main/builds/RECIPE.md).
 
 ## It runs programs and uses the network
 

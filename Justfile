@@ -13,7 +13,8 @@ install *names:
             *) src="$file"; name="$(basename "$file" .json)" ;;
         esac
         items["$name"]="$src"
-    done < <(git ls-files '*/mods/*/mod.json' 'layouts/*.json' 'themes/*.json')
+    # dev-panels/mods holds copies for the gallery (`just sync`), so it is left out.
+    done < <(git ls-files '*/mods/*/mod.json' 'layouts/*.json' '*/layouts/*.json' 'themes/*.json' ':!dev-panels/mods')
     queue=({{names}})
     if (( ${#queue[@]} == 0 )); then
         echo "usage: just install <name>... | all"
@@ -32,7 +33,7 @@ install *names:
     done
     # A layout brings the mods from this repo that it places.
     for name in "${queue[@]}"; do
-        [[ "${items[$name]}" == layouts/* ]] || continue
+        [[ "${items[$name]}" == *layouts/* ]] || continue
         for mod in $(grep -oE '"mod": *"[^"]+"' "${items[$name]}" | cut -d'"' -f4 | sort -u); do
             [[ -n "${items[$mod]:-}" ]] && queue+=("$mod")
         done
@@ -49,11 +50,28 @@ install *names:
         echo "installed $src"
     done
 
+# Copy the mods dev-panels places into its folder: a gallery entry carries its own.
+sync dest="dev-panels/mods":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd "{{justfile_directory()}}"
+    rm -rf "{{dest}}"
+    for mod in $(grep -oE '"mod": *"[^"]+"' dev-panels/layouts/dev-panels.json | cut -d'"' -f4 | sort -u); do
+        [[ -d "$mod/mods/$mod" ]] || continue  # one of Herdr's own
+        git ls-files -co --exclude-standard "$mod/mods/$mod" ':!*.test.mjs' | while IFS= read -r file; do
+            install -Dm644 "$file" "{{dest}}/${file#"$mod"/mods/}"
+        done
+    done
+
 # Run unit tests and load-check every mod.
 check:
     #!/usr/bin/env bash
     set -euo pipefail
     cd "{{justfile_directory()}}"
+    copies=$(mktemp -d)
+    trap 'rm -rf "$copies"' EXIT
+    just sync "$copies"
+    diff -r "$copies" dev-panels/mods || { echo "dev-panels/mods is stale: run \`just sync\`" >&2; exit 1; }
     git ls-files -co --exclude-standard '*.test.mjs' | xargs node --test
     git ls-files -co --exclude-standard '*_test.py' | xargs uvx pytest -q -p no:cacheprovider
     for mod in $(git ls-files -co --exclude-standard '*/mod.json'); do

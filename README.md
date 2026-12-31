@@ -35,7 +35,7 @@ remove something, delete its symlink.
 
 ## The whole setup
 
-`layouts/dev-panels.json` puts `tree-side` and `herdr-tabs` together with side
+[dev-panels](dev-panels) puts `tree-side` and `herdr-tabs` together with side
 panels for files, changes, pull requests and builds. `just install dev-panels`
 installs it and the four mods it places; switch to it with `layout.switch`
 (Ctrl+Shift+L). The theme is [Afterglow](themes/afterglow/RECIPE.md).
@@ -48,6 +48,10 @@ own: they need a private app, so don't install them.
 ## Development
 
 `just check` runs the tests and `herdr-app check` on each mod.
+
+`dev-panels/mods/` holds copies of the mods that layout places, so its folder
+works on its own in the gallery. Edit the originals, then run `just sync`;
+`just check` fails while the copies differ.
 
 ## Credits
 

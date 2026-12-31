@@ -26,3 +26,5 @@ It takes the place of the agents block. In your own layout (see
 `{"mod": "tree-side", "props": {"part": "agents"}}` or its `sheet-side`
 equivalent, to `{"mod": "terminal-list"}`. It works in a sidebar column with id
 `sidebar`.
+
+![terminal-list](preview.png)

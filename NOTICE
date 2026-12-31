@@ -10,7 +10,9 @@ Herdr (herdr-app), also licensed under the Apache License, Version 2.0:
   listing (files.js) from the files mod
 - herdr-tabs/mods/herdr-tabs is derived from the sheet-tabs mod
 - terminal-list/mods/terminal-list is derived from the sheet-side mod
-- layouts/dev-panels.json is derived from the main layout
+- dev-panels/layouts/dev-panels.json is derived from the main layout
+- dev-panels/mods holds copies of the tree-side, herdr-tabs, pulls and builds
+  mods above
 
 Some icons appear to come from Lucide (https://lucide.dev), ISC License.
 

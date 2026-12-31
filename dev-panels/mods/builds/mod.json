@@ -1,0 +1,15 @@
+{
+  "place": "none",
+  "title": "Builds",
+  "palette": [
+    {
+      "title": "Builds",
+      "command": "tab.new",
+      "args": {
+        "name": "Builds",
+        "mod": "builds"
+      },
+      "words": "onedev github forgejo gitea actions builds ci jobs running failed status pipeline"
+    }
+  ]
+}

@@ -875,7 +875,11 @@ export default class AgentBrainGraph extends View {
 
   footerText() {
     const node = this.hover?.node && this.nodeById.get(this.hover.node);
-    if (node) return `${node.text.replace(/\s+/g, " ")} · ${this.projectName(this.stats.info.get(node.id)?.home)}`;
+    if (node) {
+      const text = node.text.replace(/\s+/g, " ");
+      // A project is in itself, so its name is enough.
+      return node.label === "Project" ? text : `${text} · ${this.projectName(this.stats.info.get(node.id)?.home)}`;
+    }
     const cell = this.hover && this.geometry?.layout.cells.find((item) => item.key === this.hover.cell);
     return cell ? `${cell.name} · ${cell.nodes.length} nodes` : "";
   }

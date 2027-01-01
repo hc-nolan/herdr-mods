@@ -31,13 +31,23 @@ class PathLayer extends View {
   }
 }
 
+// The host's builder is a plain object whose methods refer back to it, so each
+// one, with every point it was given, stays in the script heap until the engine
+// collects cycles, which is when the heap is nearly full. Emptying it frees it
+// at once.
+function take(builder) {
+  const path = builder.build();
+  for (const key of Object.keys(builder)) delete builder[key];
+  return path;
+}
+
 // Paths of one colour, split into batches.
 function batches(create) {
   const paths = [];
   let builder = null;
   let count = 0;
   const flush = () => {
-    if (builder) paths.push(builder.build());
+    if (builder) paths.push(take(builder));
     builder = null;
     count = 0;
     return paths;
@@ -405,7 +415,7 @@ function labels(view, c, layout, cw, ch) {
 }
 
 const paint = (builder, color) =>
-  globalThis.window.paint_path(builder.build(), color).absolute().top(0).left(0).size_full();
+  globalThis.window.paint_path(take(builder), color).absolute().top(0).left(0).size_full();
 
 // The selected node's own edges and neighbours, drawn each frame at full strength.
 function selection(view, c, layout, cw, ch) {

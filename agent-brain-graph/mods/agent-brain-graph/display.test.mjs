@@ -5,13 +5,13 @@ import {
   DEFAULTS,
   analyse,
   buildGroups,
+  changedKeys,
   colorOf,
   filterGraph,
   matchesView,
   parseSettings,
   parseViews,
   saveView,
-  shareOf,
   sideOf,
   weightOf,
   withOpacity,
@@ -40,12 +40,12 @@ const settings = (change) => ({ ...parseSettings(null), ...change });
 test("saved settings are checked and clamped, and bad text gives the defaults", () => {
   assert.deepEqual(parseSettings("not json"), { ...DEFAULTS });
   const read = parseSettings(
-    JSON.stringify({ sizeMax: 900, colorBy: "mood", hiddenNodes: ["Fact", 3], open: "yes", minEdges: 2 }),
+    JSON.stringify({ sizeMax: 900, colorBy: "mood", hiddenNodes: ["Fact", 3], hideSuperseded: "yes", minEdges: 2 }),
   );
   assert.equal(read.sizeMax, 30);
   assert.equal(read.colorBy, "type");
   assert.deepEqual(read.hiddenNodes, ["Fact"]);
-  assert.equal(read.open, true);
+  assert.equal(read.hideSuperseded, false);
   assert.equal(read.minEdges, 2);
 });
 
@@ -106,10 +106,9 @@ test("an entity shared between projects sits with the one that mentions it most"
   assert.equal(stats.info.get("x").home, "two");
 });
 
-test("shares round to a whole percent", () => {
-  assert.equal(shareOf(1846, 5744), "32%");
-  assert.equal(shareOf(41, 5744), "<1%");
-  assert.equal(shareOf(0, 0), "0%");
+test("changed settings are the ones that differ from the defaults", () => {
+  assert.deepEqual(changedKeys(settings()), []);
+  assert.deepEqual(changedKeys(settings({ colorBy: "age", hiddenEdges: ["ABOUT"], hiddenNodes: [] })), ["colorBy", "hiddenEdges"]);
 });
 
 test("projects, sessions and times reach the nodes that have none of their own", () => {
@@ -138,20 +137,21 @@ test("opacity scales and stays in range", () => {
 });
 
 test("views save by name, match their settings and survive storage", () => {
-  let views = saveView([], "wide", settings({ spacing: 2, open: true }));
+  let views = saveView([], "wide", settings({ spacing: 2 }));
   views = saveView(views, "types", settings({ groupBy: "type" }));
   views = saveView(views, "wide", settings({ spacing: 3 }));
   assert.deepEqual(views.map((view) => view.name), ["wide", "types"]);
   const read = parseViews(JSON.stringify(views));
   assert.deepEqual(read, views);
-  assert.equal("open" in read[0].settings, false);
-  assert.ok(matchesView(read[0], settings({ spacing: 3, open: true })));
+  assert.ok(matchesView(read[0], settings({ spacing: 3 })));
   assert.ok(!matchesView(read[0], settings()));
   assert.deepEqual(parseViews("not json"), []);
   assert.deepEqual(parseViews('{"name":"x"}'), []);
   const old = parseViews('[{"name":"x","settings":{"groupBy":"mood"}}, {}]')[0];
   assert.equal(old.settings.groupBy, "session");
   assert.ok(matchesView(old, settings(), "/some/project"));
+  // Settings from before the side panel became a menu kept whether it was open.
+  assert.equal("open" in parseSettings('{"open":false}'), false);
   const kept = saveView([], "one", settings(), "/a")[0];
   assert.ok(matchesView(kept, settings(), "/a"));
   assert.ok(!matchesView(kept, settings(), ""));

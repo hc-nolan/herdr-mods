@@ -1,4 +1,4 @@
-// What the side panel controls, as plain functions of the graph: which nodes
+// What the view menu controls, as plain functions of the graph: which nodes
 // and edges are shown, how nodes group into cells, how big and what colour each
 // square is, and the saved views of all that.
 
@@ -37,7 +37,6 @@ export const RANGES = {
   labelZoom: { min: 30, max: 400, step: 10 },
 };
 export const DEFAULTS = Object.freeze({
-  open: true,
   shape: "tiles",
   groupBy: "session",
   spacing: 1,
@@ -82,15 +81,17 @@ export function parseSettings(text) {
   return out;
 }
 
+/** The settings that differ from the defaults. */
+export function changedKeys(settings) {
+  return Object.keys(DEFAULTS).filter((key) => JSON.stringify(settings[key]) !== JSON.stringify(DEFAULTS[key]));
+}
+
 /** Settings that move nodes, so changing one lays the graph out again. */
 export const LAYOUT_KEYS = ["shape", "groupBy", "spacing"];
 
-// A view is every setting but whether the panel is open, plus the project: ""
-// for all of them. Views saved before projects were kept have none.
-function viewOf(settings, project) {
-  const { open, ...view } = settings;
-  return typeof project === "string" ? { ...view, project } : view;
-}
+// A view is every setting, plus the project: "" for all of them. Views saved
+// before projects were kept have none.
+const viewOf = (settings, project) => (typeof project === "string" ? { ...settings, project } : settings);
 
 const readView = (saved) => viewOf(parseSettings(JSON.stringify(saved ?? {})), saved?.project);
 
@@ -141,7 +142,7 @@ function only(values) {
   return found;
 }
 
-/** Facts about each node that the panel sizes and colours by. They come from the
+/** Facts about each node that the view sizes and colours by. They come from the
  *  whole graph, so filtering never changes a node's colour. */
 export function analyse(nodes, edges) {
   const info = new Map(
@@ -272,7 +273,7 @@ export function filterGraph(nodes, edges, settings) {
   return { nodes: shown, edges: links, ids, edgesOf, degree, mostEdges };
 }
 
-/** How big a node is, from 0 (the panel's min size) to 1 (its max). */
+/** How big a node is, from 0 (the min size setting) to 1 (its max). */
 export function weightOf(node, settings, stats, shown) {
   if (settings.sizeBy === "type") return TYPE_WEIGHT[node.label] ?? 0.08;
   if (settings.sizeBy === "fixed") return 0.15;
@@ -326,14 +327,7 @@ export function buildGroups(nodes, stats, groupBy, nameOf = () => null) {
   return [...groups.values()];
 }
 
-/** A count's share of the total, as the type tiles say it. */
-export function shareOf(count, total) {
-  if (!total || !count) return "0%";
-  const percent = (count / total) * 100;
-  return percent < 1 ? "<1%" : `${Math.round(percent)}%`;
-}
-
-/** `#rrggbb` with a base opacity (0..1) scaled by the panel's setting. */
+/** `#rrggbb` with a base opacity (0..1) scaled by a setting. */
 export function withOpacity(hex, base, scale = 1) {
   const value = Math.round(Math.min(1, Math.max(0, base * scale)) * 255);
   return /^#[0-9a-fA-F]{6}$/.test(hex) ? hex + value.toString(16).padStart(2, "0") : hex;

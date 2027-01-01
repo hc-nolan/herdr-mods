@@ -101,9 +101,13 @@ export function overlay(el) {
   return el.on_mouse_down("left", keep).on_scroll_wheel(keep).on_pinch(keep);
 }
 
+/** One of a row of choices: the chosen one is a tinted block. */
 export function option(c, id, label, on, onClick) {
-  const el = control(c, id, label, onClick);
-  if (on) lit(c, el);
-  else el.text_color(c.label).hover((style) => style.bg(c.hover));
-  return el.child(label);
+  return control(c, id, label, onClick)
+    .h(22)
+    .px(7)
+    .text_color(on ? c.strong : c.label)
+    .when(on, (el) => el.bg(c.tint))
+    .when(!on, (el) => el.hover((style) => style.bg(c.hover)))
+    .child(label);
 }

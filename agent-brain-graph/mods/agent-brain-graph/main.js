@@ -8,7 +8,7 @@
 // Props: { api?: "http://127.0.0.1:4319", project?: "/path/to/repo", focus?: "knowledge" | "all", limit?: 10000 }
 
 import { View, div } from "gpui-kit";
-import { v_flex, h_flex, InputState } from "gpui-base";
+import { v_flex, InputState } from "gpui-base";
 import { props, checking, settings, window, run } from "herdr";
 import { layoutSteps } from "./layout.js";
 import {
@@ -16,14 +16,15 @@ import {
   LAYOUT_KEYS,
   analyse,
   buildGroups,
+  changedKeys,
   filterGraph,
   parseSettings,
   parseViews,
   saveView,
 } from "./display.js";
-import { createSliders, renderPanel } from "./panel.js";
-import { renderInspector } from "./inspector.js";
-import { button, footer, projectMenu, topBar, typeStrip } from "./chrome.js";
+import { createSliders, viewMenu } from "./panel.js";
+import { INSPECTOR, renderInspector } from "./inspector.js";
+import { button, footer, projectMenu, topBar } from "./chrome.js";
 import { MARGIN, buildGeometry, graphChildren, hitTest, outdated, releaseGeometry } from "./graph.js";
 import { colors, font } from "./theme.js";
 
@@ -34,9 +35,8 @@ const VIEWS_KEY = "agent-brain-graph.views";
 const DRAGGABLE = 150;
 const MIN_ZOOM = 0.6;
 const MAX_ZOOM = 14;
-// The inspector floats over the graph: its width, or its height when narrow.
-const INSPECTOR = 340;
-const INSPECTOR_STACKED = 230;
+// How far from the edge a covered node ends up.
+const SLIDE = 48;
 // Settings that change which nodes and edges are drawn.
 const FILTER_KEYS = ["hiddenNodes", "hiddenEdges", "minEdges", "hideSuperseded"];
 
@@ -81,6 +81,8 @@ function appZoom() {
   return Number(settings()?.zoom) || 1;
 }
 
+const isHome = ({ panX, panY, k }) => k === 1 && !panX && !panY;
+
 export default class AgentBrainGraph extends View {
   init(_props, cx) {
     const p = props() || {};
@@ -88,7 +90,8 @@ export default class AgentBrainGraph extends View {
     this.apiBase = String(p.api || DEFAULT_API).replace(/\/+$/, "");
     this.preferredProject = p.project ? String(p.project) : null;
     this.project = this.preferredProject;
-    this.focus = p.focus === "all" ? "all" : "knowledge";
+    this.homeFocus = p.focus === "all" ? "all" : "knowledge";
+    this.focus = this.homeFocus;
     const limit = Number(p.limit);
     this.limit = Number.isFinite(limit) && limit > 0 ? Math.min(20000, Math.floor(limit)) : 10000;
 
@@ -111,7 +114,7 @@ export default class AgentBrainGraph extends View {
     this.viewInput = InputState.new({ placeholder: "Name this view" });
     this.viewInput.on("submit", (_e, cx) => this.saveCurrentView(cx));
     this.shownVersion = 0;
-    this.counts = { derived: 0, types: new Map(), edges: new Map() };
+    this.counts = { types: new Map(), edges: new Map() };
     this.layoutId = 0;
     this.graphText = null;
     this.stats = analyse([], []);
@@ -119,6 +122,11 @@ export default class AgentBrainGraph extends View {
     this.size = { width: 0, height: 0 };
     this.canvas = { width: 0, height: 0 };
     this.view = { panX: 0, panY: 0, k: 1 };
+    // The view from before the inspector slid the graph, and the one it slid to.
+    this.back = null;
+    this.slid = null;
+    // The narrow inspector's height, once drawn.
+    this.sheet = null;
     // The layout wants redoing, and the cached paths that are on screen.
     this.layout = null;
     this.layoutDirty = true;
@@ -132,13 +140,16 @@ export default class AgentBrainGraph extends View {
     this.hover = null;
     this.selectedId = null;
     this.selectedNode = null;
-    this.expanded = new Set();
+    this.linksShown = 0;
     this.provenance = null;
     this.detailLoading = false;
     this.detailError = null;
     this.detailSeq = 0;
     this.graphSeq = 0;
 
+    this.viewMenuOpen = false;
+    // The one section of the view menu that is unfolded.
+    this.section = null;
     this.projectMenuOpen = false;
     this.projectQuery = "";
     this.projectInput = InputState.new({ placeholder: "Filter projects" });
@@ -331,11 +342,10 @@ export default class AgentBrainGraph extends View {
     this.nodes = nodes;
     this.nodeById = nodeById;
     this.stats = analyse(nodes, this.edges);
-    this.counts = { derived: 0, types: new Map(), edges: new Map() };
+    this.counts = { types: new Map(), edges: new Map() };
     const { types, edges } = this.counts;
     for (const { label } of nodes) types.set(label, (types.get(label) || 0) + 1);
     for (const { type } of this.edges) edges.set(type, (edges.get(type) || 0) + 1);
-    this.counts.derived = ["Fact", "Procedure", "Doctrine"].reduce((sum, type) => sum + (types.get(type) || 0), 0);
     if (!this.project) {
       this.allCount = nodes.length;
       this.projectCounts = new Map();
@@ -352,7 +362,7 @@ export default class AgentBrainGraph extends View {
       if (selected) this.selectedNode = selected;
       else this.clearSelection();
     }
-    if (!preserve) this.view = { panX: 0, panY: 0, k: 1 };
+    if (!preserve) this.goHome();
   }
 
   // What the filters let through. Positions stay as laid out, so showing a
@@ -413,8 +423,9 @@ export default class AgentBrainGraph extends View {
       releaseGeometry(geometry, old);
       return false;
     }
-    this.keepSelected(old?.layout, layout);
+    const before = this.layout;
     this.layout = layout;
+    if (layout !== before) this.settle(before, layout);
     this.layoutDirty = false;
     this.geometry = geometry;
     cx.notify();
@@ -424,14 +435,36 @@ export default class AgentBrainGraph extends View {
     return true;
   }
 
-  // A new layout moves nodes, so a moved view follows the selected one.
-  keepSelected(before, after) {
+  // A new layout moves nodes, so a moved view follows the selected one, and one
+  // at home slides again if the inspector now covers it.
+  settle(before, after) {
+    if (this.back && isHome(this.back) && this.slidStill()) this.goHome();
+    if (isHome(this.view)) {
+      if (this.selectedId) this.reveal(this.selectedId);
+      return;
+    }
     const { panX, panY, k } = this.view;
-    if (k === 1 && !panX && !panY) return;
     const a = before?.pos.get(this.selectedId);
     const b = after.pos.get(this.selectedId);
     if (!a || !b) return;
     this.view = { k, panX: panX + (a.x - b.x) * k, panY: panY + (a.y - b.y) * k };
+  }
+
+  goHome() {
+    this.view = { panX: 0, panY: 0, k: 1 };
+    this.back = null;
+    this.slid = null;
+  }
+
+  // Whether the graph is where the inspector pushed it, not moved since.
+  slidStill() {
+    const { slid, view } = this;
+    return !!slid && slid.k === view.k && slid.panX === view.panX && slid.panY === view.panY;
+  }
+
+  // Zoomed or panned by hand, so there is something to fit again.
+  moved() {
+    return !isHome(this.view) && !(this.slidStill() && isHome(this.back));
   }
 
   setDisplay(change, cx) {
@@ -442,7 +475,7 @@ export default class AgentBrainGraph extends View {
     if (FILTER_KEYS.some((key) => String(before[key]) !== String(this.display[key]))) this.restyle();
     if (LAYOUT_KEYS.some((key) => before[key] !== this.display[key])) {
       this.layoutDirty = true;
-      this.view = { panX: 0, panY: 0, k: 1 };
+      this.goHome();
     }
     this.draw(cx);
     cx.notify();
@@ -453,9 +486,9 @@ export default class AgentBrainGraph extends View {
     this.setDisplay({ [key]: hidden.includes(name) ? hidden.filter((other) => other !== name) : [...hidden, name] }, cx);
   }
 
-  // Sets every control to these settings, leaving the panel as it is.
+  // Sets every control to these settings.
   useSettings(saved, cx) {
-    const next = parseSettings(JSON.stringify({ ...saved, open: this.display.open }));
+    const next = parseSettings(JSON.stringify(saved));
     this.dragging = {};
     for (const [key, { state }] of Object.entries(this.sliders)) state.set_value(next[key]);
     this.setDisplay(next, cx);
@@ -490,11 +523,12 @@ export default class AgentBrainGraph extends View {
     this.viewName = null;
     this.viewInput.set_value("");
     this.useSettings(DEFAULTS, cx);
+    this.setFocus(this.homeFocus, cx);
     this.fit(cx);
   }
 
   fit(cx) {
-    this.view = { panX: 0, panY: 0, k: 1 };
+    this.goHome();
     this.draw(cx);
     cx.notify();
   }
@@ -540,8 +574,16 @@ export default class AgentBrainGraph extends View {
     const { width, height } = this.canvas;
     if (!this.selectedNode) return { width, height };
     return this.isNarrow()
-      ? { width, height: Math.max(0, height - INSPECTOR_STACKED) }
+      ? { width, height: Math.max(0, height - (this.sheet ?? height / 2)) }
       : { width: Math.max(0, width - INSPECTOR), height };
+  }
+
+  // The narrow inspector is as tall as its text, which only drawing it tells.
+  setSheet(height, cx) {
+    const sheet = height / appZoom();
+    if (!height || this.sheet === sheet) return;
+    this.sheet = sheet;
+    cx.notify();
   }
 
   // Under the inspector, which floats over the canvas.
@@ -550,17 +592,29 @@ export default class AgentBrainGraph extends View {
     return !!this.selectedNode && (point.x > width || point.y > height);
   }
 
-  // Pans just enough that the inspector does not open on top of a node.
+  // Slides the graph so the inspector does not open on top of a node, or to
+  // reach one that is out of view. Closing the inspector slides it back.
   reveal(id) {
     const at = this.layout?.pos.get(id);
     if (!at) return;
-    const { width, height } = this.visible();
+    const narrow = this.isNarrow();
+    // The most a narrow inspector can cover, so it does not slide twice.
+    const width = this.canvas.width - (narrow ? 0 : INSPECTOR);
+    const height = narrow ? this.canvas.height / 2 : this.canvas.height;
     // With hardly any graph left showing there is nowhere to move it to.
-    if (width < 48 || height < 48) return;
+    if (width < SLIDE * 3 || height < SLIDE * 3) return;
     const { panX, panY, k } = this.view;
-    const x = (at.x + MARGIN) * k + panX;
-    const y = (at.y + MARGIN) * k + panY;
-    this.view = { k, panX: panX - Math.max(0, x - (width - 24)), panY: panY - Math.max(0, y - (height - 24)) };
+    const slide = (value, size, covered) => {
+      if (covered && value > size - SLIDE) return size - SLIDE * 2 - value;
+      if (value > size - 8) return size - SLIDE - value;
+      return value < 8 ? SLIDE - value : 0;
+    };
+    const dx = slide((at.x + MARGIN) * k + panX, width, !narrow);
+    const dy = slide((at.y + MARGIN) * k + panY, height, narrow);
+    if (!dx && !dy) return;
+    if (!this.back || !this.slidStill()) this.back = { ...this.view };
+    this.view = { k, panX: panX + dx, panY: panY + dy };
+    this.slid = { ...this.view };
   }
 
   zoomCell(cell) {
@@ -576,9 +630,12 @@ export default class AgentBrainGraph extends View {
   onDown(event, cx) {
     const point = this.eventPoint(event);
     if (!point || this.covered(point)) return;
-    if (this.projectMenuOpen) {
+    // With a menu open, a press on the graph only closes it.
+    if (this.projectMenuOpen || this.viewMenuOpen) {
       this.projectMenuOpen = false;
+      this.viewMenuOpen = false;
       cx.notify();
+      return;
     }
     const { node } = hitTest(this, point);
     this.drag = {
@@ -618,7 +675,8 @@ export default class AgentBrainGraph extends View {
       return;
     }
     const open = this.visible();
-    const inside = point.x >= 0 && point.y >= 0 && point.x <= open.width && point.y <= open.height;
+    const menu = this.projectMenuOpen || this.viewMenuOpen;
+    const inside = !menu && point.x >= 0 && point.y >= 0 && point.x <= open.width && point.y <= open.height;
     const hit = inside ? hitTest(this, point) : { cell: null, node: null };
     const hover = hit.cell ? { cell: hit.cell.key, node: hit.node?.id ?? null } : null;
     if (hover?.cell === this.hover?.cell && hover?.node === this.hover?.node) return;
@@ -665,11 +723,11 @@ export default class AgentBrainGraph extends View {
     cx.notify();
   }
 
-  canvasCenter() {
-    return { x: this.canvas.width / 2, y: this.canvas.height / 2 };
-  }
-
   clearSelection() {
+    if (this.slidStill()) this.view = this.back;
+    this.back = null;
+    this.slid = null;
+    this.sheet = null;
     this.selectedId = null;
     this.selectedNode = null;
     this.provenance = null;
@@ -685,7 +743,7 @@ export default class AgentBrainGraph extends View {
     this.provenance = null;
     this.detailLoading = true;
     this.detailError = null;
-    this.expanded = new Set();
+    this.linksShown = 0;
     const seq = ++this.detailSeq;
     cx.notify();
     cx.spawn(async (cx) => {
@@ -740,10 +798,31 @@ export default class AgentBrainGraph extends View {
 
   toggleProjectMenu(cx) {
     this.projectMenuOpen = !this.projectMenuOpen;
+    this.viewMenuOpen = false;
     if (this.projectMenuOpen) {
       this.projectQuery = "";
       this.projectInput.set_value("");
     }
+    cx.notify();
+  }
+
+  toggleViewMenu(cx) {
+    this.viewMenuOpen = !this.viewMenuOpen;
+    this.projectMenuOpen = false;
+    cx.notify();
+  }
+
+  toggleSection(name, cx) {
+    this.section = this.section === name ? null : name;
+    cx.notify();
+  }
+
+  // The view menu with the node types unfolded, or closed if that is showing.
+  toggleTypes(cx) {
+    const showing = this.viewMenuOpen && this.section === "node types";
+    this.viewMenuOpen = !showing;
+    this.projectMenuOpen = false;
+    this.section = "node types";
     cx.notify();
   }
 
@@ -785,12 +864,6 @@ export default class AgentBrainGraph extends View {
     run("layout.hide", { id: "panel" });
   }
 
-  projectLabel() {
-    if (!this.project) return "all projects";
-    const found = this.projects.find((item) => item.id === this.project);
-    return found ? found.name : this.project;
-  }
-
   projectName(id) {
     if (!id) return "no project";
     return this.projects.find((item) => item.id === id)?.name || this.nodeById.get(id)?.text || id;
@@ -803,16 +876,21 @@ export default class AgentBrainGraph extends View {
   footerText() {
     const node = this.hover?.node && this.nodeById.get(this.hover.node);
     if (node) {
-      const project = this.projectName(this.stats.info.get(node.id)?.home);
-      const edges = this.shown.degree.get(node.id) || 0;
-      return `${node.label.toLowerCase()} · ${node.text.replace(/\s+/g, " ")} · ${project} · ${edges} edges`;
+      const text = node.text.replace(/\s+/g, " ");
+      // A project is in itself, so its name is enough.
+      return node.label === "Project" ? text : `${text} · ${this.projectName(this.stats.info.get(node.id)?.home)}`;
     }
     const cell = this.hover && this.geometry?.layout.cells.find((item) => item.key === this.hover.cell);
-    return cell ? `${cell.name} · ${cell.nodes.length} nodes` : "click a node to see where it came from";
+    return cell ? `${cell.name} · ${cell.nodes.length} nodes` : "";
+  }
+
+  // What the view button counts and "reset" puts back.
+  changedCount() {
+    return changedKeys(this.display).length + (this.focus === this.homeFocus ? 0 : 1);
   }
 
   isNarrow() {
-    return this.size.width > 0 && this.size.width / appZoom() < 780;
+    return this.size.width > 0 && this.size.width / appZoom() < 700;
   }
 
   // One line in the middle of the graph, when there is nothing to draw.
@@ -868,8 +946,8 @@ export default class AgentBrainGraph extends View {
     const open = this.visible();
     container.children(graphChildren(this, c, open.width, open.height));
     if (this.error) {
-      // The stacked inspector covers the bottom of the canvas.
-      const above = this.selectedNode && this.isNarrow() ? INSPECTOR_STACKED : 0;
+      // The narrow inspector covers the bottom of the canvas.
+      const above = this.canvas.height - open.height;
       container.child(
         div().id("ab-reconnecting").absolute().left(8).bottom(above + 8).px(6).bg(c.bar).border_1().border_color(c.border)
           .text_color(c.label).tooltip(this.error).child("reconnecting…"),
@@ -879,15 +957,11 @@ export default class AgentBrainGraph extends View {
   }
 
   renderMain(c) {
-    const narrow = this.isNarrow();
-    const graph = v_flex().relative().flex_1().min_w(0).min_h(0).when(!narrow, (el) => el.h_full())
+    return v_flex().id("ab-main").relative().flex_1().w_full().min_h(0)
       .child(this.renderCanvas(c))
-      .child(footer(this, c))
-      .when(!!this.selectedNode, (el) => el.child(renderInspector(this, c, narrow)));
-    const main = (narrow ? v_flex() : h_flex()).id("ab-main").flex_1().w_full().min_h(0);
-    return main
-      .when(this.display.open, (el) => el.child(renderPanel(this, c, narrow)))
-      .child(graph);
+      .when(!!this.selectedNode, (el) => el.child(renderInspector(this, c, this.isNarrow())))
+      .when(this.viewMenuOpen, (el) => el.child(viewMenu(this, c)))
+      .when(this.projectMenuOpen, (el) => el.child(projectMenu(this, c)));
   }
 
   render() {
@@ -908,8 +982,7 @@ export default class AgentBrainGraph extends View {
         cx.notify();
       })
       .child(topBar(this, c))
-      .child(typeStrip(this, c))
       .child(this.renderMain(c))
-      .when(this.projectMenuOpen, (el) => el.child(projectMenu(this, c)));
+      .child(footer(this, c));
   }
 }
